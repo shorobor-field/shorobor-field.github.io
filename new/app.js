@@ -2,6 +2,7 @@ import { throwDice } from './dice.js';
 import { API, KEY } from './config.js';
 import * as Look from './look.js';
 import * as Sound from './sound.js';
+import * as C from './classes.js';
 
 const $ = s => document.querySelector(s), app = $('#app');
 const LEVELS = ['', 'easy', 'tricky', 'hard', 'heroic', 'legendary', 'impossible'];
@@ -233,6 +234,7 @@ const foes = (f, id) => { const me = f.fighters.find(x => x.char === id), up = f
 function fighting() { // the chatbox turns into the attack or defend box when it's your move
   const c = myMove(); if (!c) return null; const f = S.room.fight, key = [f.round, f.turn, f.phase].join();
   if (S.pick?.key !== key) { const fs = foes(f, c.id), opp = fs.filter(x => x.npc !== c.npc); S.pick = { key, on: true, aspect: null, target: f.phase === 'attack' && (opp.length === 1 || fs.length === 1) ? fs[0].char : null }; }
+  if (plain(c)) S.pick.aspect = c.aspects[0].id;
   return { c, f, defend: f.phase === 'defend', ...S.pick };
 }
 function drawSpeaker() {
@@ -242,7 +244,7 @@ function drawSpeaker() {
   const now = on ? 'move' : c ? S.mode : 'narrate', mode = v => { S.mode = v; store.set('mode:' + S.code, v); };
   const set = v => () => {
     if (v === 'move') S.pick.on = true;
-    else if (gm && v !== 'narrate' && !mine().some(x => x.id === S.speak)) return mine().length ? pickSpeaker(v) : create(true); // nobody picked to speak as yet
+    else if (gm && v !== 'narrate' && !mine().some(x => x.id === S.speak)) return mine().length ? pickSpeaker(v) : npcBox(); // nobody picked to speak as yet
     else { if (m) S.pick.on = false; mode(!gm && !m && now === v ? (v === 'do' ? 'say' : 'do') : v); }
     drawSpeaker();
   };
@@ -251,9 +253,9 @@ function drawSpeaker() {
   p.ta.disabled = !gm && !c;
   if (!p.editing) { prefix(p, c?.name, !on && S.mode === 'say'); p.send.textContent = on ? (m.defend ? 'defend' : 'attack') : 'send'; }
   p.ta.placeholder = on ? (m.defend ? 'does what about it?' : 'does what?') : c ? (S.mode === 'do' ? 'does what?' : '') : gm ? 'what happens?' : 'you need a character first';
-  p.move.replaceChildren(...(on ? [h('div.move', null, m.defend ? [h('div', null, h('b', { style: `color:${hue(m.f.atk.name)}` }, m.f.atk.name), ` is coming at ${m.c.name} with `, h('b', null, m.f.atk.aspect))]
+  p.move.replaceChildren(...(on ? [h('div.move', null, m.defend ? [h('div', null, h('b', { style: `color:${hue(m.f.atk.name)}` }, m.f.atk.name), ` is coming at ${m.c.name}`, m.f.atk.aspect !== m.f.atk.name && [' with ', asp(m.f.atk.aspect)])]
     : [h('div', null, foes(m.f, m.c.id).length > 1 ? 'who do you go for?' : ['going for ', h('b', null, foes(m.f, m.c.id)[0].name)]), foes(m.f, m.c.id).length > 1 && h('div.pick.sm', null, foes(m.f, m.c.id).map(x => h('button', { 'aria-pressed': String(m.target === x.char), onclick: () => { S.pick.target = x.char; drawSpeaker(); } }, x.name)))].filter(Boolean))] : []));
-  p.with.replaceChildren(...(on ? [h('div.with', null, h('div.pick', { role: 'group', 'aria-label': 'using' }, m.c.aspects.map(a => h('button', { disabled: a.cur < 1, 'aria-pressed': String(m.aspect === a.id), onpointerdown: e => e.preventDefault(), onclick: () => { S.pick.aspect = a.id; drawSpeaker(); } }, a.text, pips(a.cur, a.rating)))))] : []));
+  p.with.replaceChildren(...(on && !plain(m.c) ? [h('div.with', null, h('div.pick', { role: 'group', 'aria-label': 'using' }, m.c.aspects.map(a => h('button', { disabled: a.cur < 1, 'aria-pressed': String(m.aspect === a.id), onpointerdown: e => e.preventDefault(), onclick: () => { S.pick.aspect = a.id; drawSpeaker(); } }, a.text, pips(a.cur, a.rating)))))] : []));
 }
 function empty(k) {
   if (k === 'table') return h('div.empty', null, 'out of character stuff goes here.', S.members.length < 2 && h('button.btn', { onclick: invite }, 'copy invite link'));
@@ -266,6 +268,9 @@ async function older() {
 }
 // spoken lines get their quote marks here, so nobody has to type them
 const quoted = t => ['\u201c', ...rich(t.trim().replace(/^["\u201c]([^"\u201c\u201d]*)["\u201d]$/, '$1')), '\u201d'];
+const asp = t => h('em.aspect', null, t);
+const plain = c => c.aspects.length === 1 && c.aspects[0].text === c.name; // an npc that's just a name and some dice
+const marked = (line, ...names) => { for (const n of names) { const i = n ? line.indexOf(n) : -1; if (i > 0) return [line.slice(0, i), asp(n), line.slice(i + n.length)]; } return [line]; };
 const attempt = d => S.msgs.get(d.call)?.body || '';
 function msg(m, prev, k) {
   const isNew = S.fresh.has(m.id) ? '.new' : '', d = m.data;
@@ -277,24 +282,24 @@ function msg(m, prev, k) {
   if (m.kind === 'scene') return h('div.m.scene' + isNew + cls, tap, m.body, dots);
   if (m.kind === 'narrate') return h('div.m.narrate' + isNew + cls, tap, h('span.b', null, rich(m.body)), dots);
   if (m.kind === 'do') return h('div.m.do' + isNew + cls, tap, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), m.edited && h('small', null, 'edited'), dots);
-  if (m.kind === 'attack') return h('div.m.do' + isNew + cls, tap, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), h('div.used', null, 'against ' + d.target + ' with ' + d.aspect, pips(d.dice, d.dice)), dots);
+  if (m.kind === 'attack') return h('div.m.do' + isNew + cls, tap, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), h('div.used', null, h('span', null, 'against ' + d.target, d.aspect !== m.speaker && [', ', asp(d.aspect)]), pips(d.dice, d.dice)), dots);
   const pairs = x => [x.good.length > 0 && h('div.good', null, `${x.name ? x.name + ', ' : ''}pair of ${x.good.join('s, ')}s: something good happens`), x.bad.length > 0 && h('div.badt', null, `${x.name ? x.name + ', ' : ''}pair of ${x.bad.join('s, ')}s: something bad happens`)];
   const pairLine = x => [...x.good.map(v => `${x.name ? x.name + '\'s ' : ''}pair of ${v}s, something good`), ...x.bad.map(v => `${x.name ? x.name + '\'s ' : ''}pair of ${v}s, something bad`)];
   const big = latest(m) || S.opened.has(m.id), mark = big ? { 'data-big': m.id } : { 'data-past': m.id }, fold = !latest(m) && S.opened.has(m.id) ? { ...tap, ...mark, onclick: flip(m) } : { ...tap, ...mark };
-  if (m.kind === 'clash' && !big) return h('div.m.do' + isNew + cls, fold, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), h('button.line.out', { 'aria-expanded': 'false', onclick: flip(m) }, h('span.what', null, d.lines.join('. ')), h('span.how', null, [`${d.a.name} ${plural(d.a.evens, 'even')}, ${d.d.name} ${d.d.evens}`, ...pairLine(d.a), ...pairLine(d.d)].join('. ') + '.')), dots);
-  if (m.kind === 'clash') return h('div.m.do' + isNew + cls, fold, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), h('div.used', null, 'with ' + d.d.aspect),
-    h('div.card.clash', null, h('div.vs', null, [[d.a, d.d], [d.d, d.a]].map(([x, y]) => h('div' + (x.evens < y.evens ? '.lost' : ''), null, h('b', { style: `color:${hue(x.name)}` }, x.name), h('span.asp', null, x.aspect), h('strong', null, x.evens), h('span.n', null, x.evens === 1 ? 'even' : 'evens'), h('div.dice', null, x.rolls.map(die))))),
+  if (m.kind === 'clash' && !big) return h('div.m.do' + isNew + cls, fold, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), h('button.line.out', { 'aria-expanded': 'false', onclick: flip(m) }, h('span.what', null, d.lines.map((l, i) => [i ? '. ' : '', ...marked(l, d.d.aspect === d.d.name ? '' : d.d.aspect, d.a.aspect === d.a.name ? '' : d.a.aspect)])), h('span.how', null, [`${d.a.name} ${plural(d.a.evens, 'even')}, ${d.d.name} ${d.d.evens}`, ...pairLine(d.a), ...pairLine(d.d)].join('. ') + '.')), dots);
+  if (m.kind === 'clash') return h('div.m.do' + isNew + cls, fold, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), d.d.aspect !== m.speaker && h('div.used', null, asp(d.d.aspect)),
+    h('div.card.clash', null, h('div.vs', null, [[d.a, d.d], [d.d, d.a]].map(([x, y]) => h('div' + (x.evens < y.evens ? '.lost' : ''), null, h('b', { style: `color:${hue(x.name)}` }, x.name), h('span.asp', null, x.aspect === x.name ? '' : x.aspect), h('strong', null, x.evens), h('span.n', null, x.evens === 1 ? 'even' : 'evens'), h('div.dice', null, x.rolls.map(die))))),
       h('div.end', null, d.lines.map(l => h('div', null, l))), [d.a, d.d].flatMap(pairs)), dots);
   if (m.kind === 'call' && !callOpen(m) && [...S.msgs.values()].some(x => x.kind === 'roll' && x.data.call === m.id)) return h('div.m.gone', { 'data-past': m.id }); // the roll itself says what it was for
   if (m.kind === 'call' && !callOpen(m)) return h('div.m.past' + isNew + cls, { ...tap, 'data-past': m.id }, h('span.line', null, `roll called${m.body ? ': ' + m.body : ''}. ${LEVELS[d.difficulty]}, needs ${plural(d.difficulty, 'even')}${d.names ? ', for ' + d.names.join(', ') : ''}.`), dots);
   if (m.kind === 'call') return h('div.m.card.call' + isNew + cls, { ...tap, 'data-big': m.id }, h('div', null, h('div.big', null, m.body || 'roll for it'), h('div.mut', null, `${LEVELS[d.difficulty]}, needs ${plural(d.difficulty, 'even')}`, d.names ? `, for ${d.names.join(', ')}` : '')), callPart(m), dots);
   if (m.kind === 'roll' && !big) return h('div.m.past' + isNew + cls, fold, h('button.line.out', { 'aria-expanded': 'false', onclick: flip(m) },
     h('span.what', null, attempt(d) || `${m.speaker}'s roll`), h('b' + (d.success == null ? '' : d.success ? '.good' : '.badt'), null, d.success == null ? plural(d.evens, 'even') : d.success ? 'success' : 'failure'),
-    h('span.how', null, h('span', { style: `color:${hue(m.speaker)}` }, m.speaker), ` with ${d.aspect || plural(d.rolls.length, 'die').replace('dies', 'dice')}. ` + [d.difficulty ? `${plural(d.evens, 'even')}, needed ${d.difficulty}` : plural(d.evens, 'even'), ...pairLine({ good: d.good, bad: d.bad })].join('. ') + '.')), dots);
+    h('span.how', null, h('span', { style: `color:${hue(m.speaker)}` }, m.speaker), d.aspect !== m.speaker && [', ', d.aspect ? asp(d.aspect) : plural(d.rolls.length, 'die').replace('dies', 'dice')], '. ' + [d.difficulty ? `${plural(d.evens, 'even')}, needed ${d.difficulty}` : plural(d.evens, 'even'), ...pairLine({ good: d.good, bad: d.bad })].join('. ') + '.')), dots);
   if (m.kind === 'roll') {
     const fx = isNew ? (d.good.length ? '.bloom' : d.bad.length ? '.blot' : '.new') : '', need = d.difficulty;
     return h('div.m.card.roll' + fx + cls, fold,
-      h('div.hd', null, h('b', { style: `color:${hue(m.speaker)}` }, m.speaker), h('span.asp', null, d.aspect || plural(d.rolls.length, 'die').replace('dies', 'dice'))),
+      h('div.hd', null, h('b', { style: `color:${hue(m.speaker)}` }, m.speaker), h('span.asp', null, d.aspect === m.speaker ? '' : d.aspect || plural(d.rolls.length, 'die').replace('dies', 'dice'))),
       attempt(d) && h('div.try', null, attempt(d)),
       h('div.res', null, h('span.big' + (d.success == null ? '' : d.success ? '.good' : '.badt'), null, d.success == null ? plural(d.evens, 'even') : d.success ? 'success' : 'failure')),
       need && h('div.mut', null, `${plural(d.evens, 'even')}, ${LEVELS[need]} needs ${need}`),
@@ -359,7 +364,7 @@ async function send(k) {
   if (p.editing) { const m = p.editing; p.busy = true; try { await act('edit_message', { p_id: m.id, p_body: t }); stopEdit(p); await S.sync(); } catch (e) { toast(e.message); } finally { p.busy = false; } return; }
   const mv = k === 'game' && !/^\//.test(t) && fighting();
   if (mv?.on) {
-    if (!mv.defend && !mv.target) return toast('who are you going for?'); if (!mv.aspect) return toast('pick what you\'re using');
+    if (!mv.defend && !mv.target) return toast('who are you going for?'); if (!mv.aspect) return toast('pick an aspect');
     q = () => act('fight_act', { p_char: mv.c.id, p_aspect: mv.aspect, p_text: t, p_target: mv.target });
   }
   if (q);
@@ -385,7 +390,7 @@ const toggle = (t, on, f) => h('button.tg', { role: 'switch', 'aria-checked': St
 function pickSpeaker(mode) { // gm only
   box('speak as', ({ close }) => [
     h('div.list', null, mine().map(c => h('button' + (S.speak === c.id ? '.on' : ''), { onclick: () => { S.speak = c.id; store.set('speak:' + S.code, c.id); if (typeof mode === 'string') { S.mode = mode; store.set('mode:' + S.code, mode); if (S.pick) S.pick.on = false; } close(); drawSpeaker(); S.ui.panes.game.ta.focus(); } }, c.name, c.npc && h('span.mut.sm', null, 'npc')))),
-    h('button.btn', { onclick: () => { close(); create(true); } }, 'new npc')]);
+    h('button.btn', { onclick: () => { close(); npcBox(); } }, 'new npc')]);
 }
 function pickWhisper() {
   box('talk to', ({ close }) => { const set = v => { S.whisper = v; close(); drawWhisper(); S.ui.panes.table.ta.focus(); };
@@ -397,7 +402,7 @@ function gmBox() {
   box('gm', ({ close }) => h('div.list', null,
     h('button', { onclick: () => { close(); sceneBox(); } }, 'new scene'), h('button', { onclick: () => { close(); callBox(); } }, 'call for a roll'),
     S.room.fight ? h('button', { onclick: go(async () => { await act('fight_end'); close(); S.sync(); }) }, 'end the fight') : h('button', { onclick: () => { close(); fightBox(); } }, 'start a fight'),
-    h('button', { onclick: () => { close(); create(true); } }, 'new npc')));
+    h('button', { onclick: () => { close(); npcBox(); } }, 'new npc'), h('button', { onclick: () => { close(); classBox(); } }, 'classes')));
 }
 function callBox() {
   let dif = 2; const who = new Set(), t = h('input.in', { maxLength: 200, placeholder: 'spot what he\'s hiding', 'aria-label': 'what for' });
@@ -419,48 +424,98 @@ function drawFight() {
     h('div.fh', null, h('b', null, f.over ? 'the fight is over' : f.phase === 'defend' ? `${name(up)} has to answer` : `${name(up)}'s turn`), !f.over && h('span.mut', null, 'round ' + f.round), h('span.grow'),
       !f.over && (S.me.gm || (mine_ && f.phase === 'attack')) && h('button.chip', { onclick: go(async () => { await act('fight_skip'); S.sync(); }) }, S.me.gm ? 'skip' : 'pass'),
       S.me.gm && h('button.chip', { onclick: go(async () => { await act('fight_end'); S.sync(); }) }, f.over ? 'done' : 'end')),
-    h('div.frs', null, f.fighters.map(x => { const c = S.chars.find(c => c.id === x.char); return { ...x, hurt: c ? c.aspects.filter(a => a.cur < a.rating) : x.hurt }; }).map(x => h('div.fr' + (x.out ? '.out' : '') + (x.char === up ? '.up' : ''), { style: `--c:${hue(x.name)}` }, h('b', null, x.name), x.out ? h('span.mut', null, 'out') : x.hurt.length ? x.hurt.map(a => h('span.hurt', null, a.text, pips(a.cur, a.rating))) : h('span.mut', null, 'unhurt')))))));
+    h('div.frs', null, f.fighters.map(x => { const c = S.chars.find(c => c.id === x.char); return { ...x, hurt: c ? c.aspects.filter(a => a.cur < a.rating) : x.hurt }; }).map(x => h('div.fr' + (x.out ? '.out' : '') + (x.char === up ? '.up' : ''), { style: `--c:${hue(x.name)}` }, h('b', null, x.name), x.out ? h('span.mut', null, 'out') : x.hurt.length ? x.hurt.map(a => h('span.hurt', null, a.text === x.name ? 'hurt' : a.text, pips(a.cur, a.rating))) : h('span.mut', null, 'unhurt')))))));
   if (stick) bottom('game');
 }
 
 // ---------- sheets ----------
-const adlib = (t, words) => { let i = 0; return t.split('_').flatMap((s, k, a) => k < a.length - 1 ? [s, words(i++)] : [s]); };
+const sentence = (body, words) => { let i = 0; return C.parts(body).map(p => p.pre == null ? p.text : h('em', null, words ? words[i++] : p.pre + '___' + p.post)); };
 function sheet(id) {
-  if (!S.chars.length) return create(S.me.gm);
+  if (!S.chars.length) return S.me.gm ? npcBox() : create();
   id = id || (speaker() || mine()[0] || S.chars[0]).id; let edit = null;
   const b = box(() => (S.chars.find(x => x.id === id) || S.chars[0]).name, ({ draw: re }) => {
     const c = S.chars.find(x => x.id === id) || S.chars[0], own = mine().includes(c); id = c.id;
-    const tabs = h('div.who-row', null, S.chars.map(x => h('button', { 'aria-pressed': String(x === c), onclick: () => { id = x.id; edit = null; re(); } }, x.name)), h('button', { onclick: () => { b.close(); create(S.me.gm); } }, 'new'));
+    const tabs = h('div.who-row', null, S.chars.map(x => h('button', { 'aria-pressed': String(x === c), onclick: () => { id = x.id; edit = null; re(); } }, x.name)), h('button', { onclick: () => { b.close(); S.me.gm ? npcBox() : create(); } }, 'new'));
     const save = o => act('save_character', { p_id: c.id, p_name: c.name, p_npc: c.npc, p_template: c.template, p_aspects: c.aspects, p_notes: c.notes, ...o });
     if (edit) {
       const nm = h('input.in', { value: edit.name, maxLength: 60, 'aria-label': 'name', oninput: () => edit.name = nm.value });
       return [tabs, nm, h('div.asps', null, edit.aspects.map((a, i) => h('div.ar', null, h('input.in', { value: a.text, maxLength: 120, 'aria-label': 'aspect', placeholder: 'aspect', oninput: e => a.text = e.target.value }),
         h('div.step', null, h('button', { 'aria-label': 'fewer dice', onclick: () => { a.rating = Math.max(1, a.rating - 1); a.cur = a.rating; re(); } }, '−'), h('span', null, a.rating), h('button', { 'aria-label': 'more dice', onclick: () => { a.rating = Math.min(6, a.rating + 1); a.cur = a.rating; re(); } }, '+'), edit.aspects.length > 1 && h('button', { 'aria-label': 'remove aspect', onclick: () => { edit.aspects.splice(i, 1); re(); } }, '×'))))),
-        h('div.row.wrap', null, h('button.btn.pri', { onclick: go(async () => { await save({ p_name: edit.name, p_aspects: edit.aspects }); edit = null; await S.sync(); re(); }) }, 'save'), h('button.btn', { onclick: () => { edit.aspects.push({ text: '', rating: 1 }); re(); } }, 'add aspect'), h('button.btn.ghost', { onclick: () => { edit = null; re(); } }, 'cancel'),
+        h('div.row.wrap', null, h('button.btn.pri', { onclick: go(async () => { if (plain(c) && edit.aspects.length === 1 && edit.aspects[0].text === c.name) edit.aspects[0].text = edit.name.trim(); await save({ p_name: edit.name, p_aspects: edit.aspects }); edit = null; await S.sync(); re(); }) }, 'save'), h('button.btn', { onclick: () => { edit.aspects.push({ text: '', rating: 1 }); re(); } }, 'add aspect'), h('button.btn.ghost', { onclick: () => { edit = null; re(); } }, 'cancel'),
           twice('.ghost', 'delete', async () => { await act('delete_character', { p_id: c.id }); edit = null; await S.sync(); if (S.chars.length) re(); else b.close(); }))];
     }
     const notes = h('textarea.in', { value: c.notes, placeholder: own ? 'notes' : '', readOnly: !own, 'aria-label': 'notes', maxLength: 8000, onchange: go(async () => { await save({ p_notes: notes.value }); S.sync(); }) });
-    return [h('p.sub', null, c.npc ? 'npc, only you can see this' : 'played by ' + (S.members.find(m => m.id === c.owner)?.name || '?')), S.chars.length > 1 && tabs,
-      c.template && c.template.split('_').length - 1 === c.aspects.length && h('p.adlib', null, adlib(c.template, i => h('em', null, c.aspects[i].text))),
+    return [h('p.sub', null, (c.class ? c.class + ', ' : '') + (c.npc ? 'npc, only you can see this' : 'played by ' + (S.members.find(m => m.id === c.owner)?.name || '?'))), S.chars.length > 1 && tabs,
+      C.blanks(c.template).length === c.aspects.length && h('p.adlib', null, sentence(c.template, c.aspects.map(a => a.text))),
       h('div.asps', null, c.aspects.map(a => h('div.ar', null, h('span.x' + (a.cur < 1 ? '.spent' : ''), null, a.text), pips(a.cur, a.rating)))),
-      (own || c.notes) && notes, own && h('div.row', null, !S.me.gm && mine().length > 1 && speaker() !== c && h('button.btn.pri', { onclick: () => { S.speak = c.id; store.set('speak:' + S.code, c.id); S.fresh = new Set(); b.close(); draw(); } }, 'play as'), S.chars.length < 2 && h('button.btn', { onclick: () => { b.close(); create(S.me.gm); } }, 'new character'), h('button.btn', { onclick: () => { edit = { name: c.name, aspects: c.aspects.map(a => ({ ...a })) }; re(); } }, 'edit'))];
+      (own || c.notes) && notes, own && h('div.row', null, !S.me.gm && mine().length > 1 && speaker() !== c && h('button.btn.pri', { onclick: () => { S.speak = c.id; store.set('speak:' + S.code, c.id); S.fresh = new Set(); b.close(); draw(); } }, 'play as'), S.chars.length < 2 && h('button.btn', { onclick: () => { b.close(); S.me.gm ? npcBox() : create(); } }, S.me.gm ? 'new npc' : 'new character'), h('button.btn', { onclick: () => { edit = { name: c.name, aspects: c.aspects.map(a => ({ ...a })) }; re(); } }, 'edit'))];
   }, () => { if (S) S.sheetOpen = null; });
   S.sheetOpen = () => { if (!edit && document.activeElement?.tagName !== 'TEXTAREA') b.draw(); };
 }
-function create(npc = false) {
-  const T = S.room.templates; let t = 0, words = [], rates = [], name = '';
-  box(npc ? 'new npc' : 'new character', ({ close, draw: re }) => {
-    const n = T[t].split('_').length - 1, nm = h('input.in', { value: name, maxLength: 60, placeholder: 'name', 'aria-label': 'name', oninput: () => name = nm.value });
-    const labels = [];
-    return [S.me.gm && toggle('npc, hidden from players', npc, () => { npc = !npc; re(); }), nm,
-      T.length > 1 && h('div.list', null, T.map((x, i) => h('button' + (i === t ? '.on' : ''), { onclick: () => { t = i; rates = []; re(); } }, h('span', { style: 'font-family:var(--serif)' }, x.replaceAll('_', '…'))))),
-      h('div.adlib', null, adlib(T[t], i => h('input', { value: words[i] || '', maxLength: 120, 'aria-label': `blank ${i + 1}`, autocapitalize: 'off', oninput: e => { words[i] = e.target.value; labels[i].textContent = e.target.value || '…'; } }))),
-      h('section', null, h('h3', null, 'how many dice?'), h('p.mut.sm', null, `1 to ${n}, using each once.`), h('div.asps', null, Array.from({ length: n }, (_, i) => h('div.ar', null, labels[i] = h('span.x', null, words[i] || '…'), h('div.rate', null, Array.from({ length: n }, (_, r) => h('button', { 'aria-pressed': String(rates[i] === r + 1), onclick: () => { const o = rates.indexOf(r + 1); if (o >= 0) rates[o] = rates[i]; rates[i] = r + 1; re(); } }, r + 1))))))),
+const done = async (id, close) => { S.speak = id; store.set('speak:' + S.code, id); /* the gm stays in whatever mode they were in */ close(); await S.sync(); sheet(id); };
+function create(npc = false) { // pick a class, fill in its blanks, hand out the dice
+  const L = S.room.classes.length ? S.room.classes : [C.DEFAULT]; let k = L.length > 1 ? null : L[0], words = [], rates = [], name = '';
+  box(() => k ? (k.name ? 'new ' + k.name : 'new character') : 'pick a class', ({ close, draw: re }) => {
+    if (!k) return h('div.classes', null, L.map(c => h('button', { onclick: () => { k = c; words = []; rates = []; re(); } }, h('b', null, c.name), h('p', null, sentence(c.body)))));
+    const B = C.blanks(k.body), n = B.length, nm = h('input.in', { value: name, maxLength: 60, placeholder: 'name', 'aria-label': 'name', oninput: () => name = nm.value }), labels = [], say = i => words[i]?.trim() ? C.fill(B[i], words[i]) : B[i].pre + '___' + B[i].post, P = C.parts(k.body); let i = 0;
+    return [L.length > 1 && h('button.back', { onclick: () => { k = null; re(); } }, 'pick another class'), nm,
+      h('div.adlib', null, P.map((p, x) => { const cut = x && P[x - 1].post === '' ? (p.text?.match(/^[,.;:!?]+/) || [''])[0] : ''; if (p.pre == null) return p.text.slice(cut.length); const j = i++, tail = p.post === '' ? (P[x + 1]?.text?.match(/^[,.;:!?]+/) || [''])[0] : ''; return h('span.blank', null, p.pre, h('span.nb', null, h('input', { value: words[j] || '', maxLength: 90, placeholder: k.examples?.[j] || '', 'aria-label': `blank ${j + 1}`, autocapitalize: 'off', oninput: e => { words[j] = e.target.value; labels[j].textContent = say(j); } }), h('span.mut', null, tail)), p.post); })),
+      h('section', null, h('h3', null, 'how many dice?'), h('p.mut.sm', null, n > 1 ? `1 to ${n}, using each once.` : 'it gets one.'), h('div.asps', null, B.map((_, i) => h('div.ar', null, labels[i] = h('span.x', null, say(i)), h('div.rate', null, B.map((_, r) => h('button', { 'aria-pressed': String(rates[i] === r + 1), onclick: () => { const o = rates.indexOf(r + 1); if (o >= 0) rates[o] = rates[i]; rates[i] = r + 1; re(); } }, r + 1))))))),
       h('button.btn.pri.lg', { onclick: go(async () => {
-        for (let i = 0; i < n; i++) if (!words[i]?.trim()) throw new Error('fill in every blank'); if (Array.from({ length: n }, (_, i) => rates[i]).some(r => !r)) throw new Error('rate every aspect');
-        const id = await act('save_character', { p_id: null, p_name: name, p_npc: npc, p_template: T[t], p_aspects: words.slice(0, n).map((w, i) => ({ text: w, rating: rates[i] })), p_notes: '' });
-        S.speak = id; store.set('speak:' + S.code, id); /* the gm stays in whatever mode they were in */ close(); await S.sync(); sheet(id); }) }, 'done')];
+        if (!name.trim()) throw new Error('give them a name'); for (let i = 0; i < n; i++) if (!words[i]?.trim()) throw new Error('fill in every blank'); if (B.some((_, i) => !rates[i])) throw new Error('give every aspect its dice');
+        await done(await act('save_character', { p_id: null, p_name: name, p_npc: npc, p_template: k.body, p_aspects: B.map((b, i) => ({ text: C.fill(b, words[i]), rating: rates[i] })), p_notes: '', p_class: k.name }), close); }) }, 'done')];
   });
+}
+function npcBox() { // a name and some dice. more only if they matter
+  let name = '', dice = 3, extra = [];
+  const rate = (v, set) => h('div.rate', null, [1, 2, 3, 4, 5, 6].map(i => h('button', { 'aria-pressed': String(v === i), onclick: () => set(i) }, i)));
+  box('new npc', ({ close, draw: re }) => {
+    const nm = h('input.in', { value: name, maxLength: 60, placeholder: 'goblin horde', 'aria-label': 'name', autocapitalize: 'off', oninput: () => name = nm.value });
+    return [nm, h('section', null, h('h3', null, extra.length ? 'dice for the name itself' : 'how many dice?'), rate(dice, v => { dice = v; re(); })),
+      extra.map((x, i) => h('section', null, h('div.row', null, h('input.in', { value: x.text, maxLength: 120, placeholder: 'another aspect', 'aria-label': `aspect ${i + 2}`, autocapitalize: 'off', oninput: e => x.text = e.target.value }), h('button.ic', { 'aria-label': 'remove aspect', onclick: () => { extra.splice(i, 1); re(); } }, icon(I.x))), rate(x.rating, v => { x.rating = v; re(); }))),
+      h('div.row.wrap', null, extra.length < 8 && h('button.btn', { onclick: () => { extra.push({ text: '', rating: 2 }); re(); } }, 'add another aspect'), h('button.btn', { onclick: () => { close(); create(true); } }, 'use a class')),
+      h('button.btn.pri.lg', { onclick: go(async () => { if (!name.trim()) throw new Error('give them a name'); await done(await act('save_character', { p_id: null, p_name: name, p_npc: true, p_template: '', p_aspects: [{ text: name.trim(), rating: dice }, ...extra.filter(x => x.text.trim())], p_notes: '' }), close); }) }, 'done')];
+  });
+}
+
+// ---------- classes (gm) ----------
+function classBox() {
+  box('classes', ({ close }) => [S.room.classes.length ? h('div.classes', null, S.room.classes.map(c => h('button', { onclick: () => { close(); classEdit(c); } }, h('b', null, c.name), h('p', null, sentence(c.body)))))
+    : h('p.mut', null, 'players pick one when they make a character. until you add some, everyone gets the plain one: ', C.parts(C.DEFAULT.body).map(p => p.pre == null ? p.text : p.pre + '___' + p.post)),
+    h('button.btn.pri.lg', { onclick: () => { close(); classFind(); } }, 'add a class')]);
+}
+async function classFind() { // every class anyone has written, in any game
+  let all = null, q = '', open = null, gone = false;
+  const find = h('input.in', { type: 'search', placeholder: 'search every class from every game', 'aria-label': 'search classes', autocapitalize: 'off', oninput: () => { q = find.value; list(); } }), out = h('div.classes');
+  const add = c => go(async () => { await act('save_class', { p_id: null, p_name: c.name, p_body: c.body, p_examples: c.examples }); const left = gone; b.close(); await S.sync(); toast(c.name + ' added'); if (!left) classBox(); });
+  const games = v => h('span.mut.sm', null, 'from ' + [...new Set(v.map(c => c.game))].slice(0, 3).join(', '));
+  function list() {
+    if (!all) { out.replaceChildren(h('p.mut', null, 'looking')); return; }
+    const t = q.trim().toLowerCase(), G = new Map();
+    for (const c of all) { if (t && !`${c.name} ${c.body.replace(/[[\]]/g, '')} ${c.game} ${c.examples.join(' ')}`.toLowerCase().includes(t)) continue; const n = c.name.toLowerCase(), g = G.get(n) || G.set(n, new Map()).get(n); (g.get(c.body) || g.set(c.body, []).get(c.body)).push(c); }
+    out.replaceChildren(...(G.size ? [...G].flatMap(([n, g]) => {
+      const V = [...g.values()], here = V.flat().some(c => c.here), one = v => h('div.pickc', null, h('button', { onclick: add(v[0]) }, h('b', null, v[0].name), h('p', null, sentence(v[0].body)), games(v)), v.every(c => c.mine) && twice('.ghost', 'forget', async () => { for (const c of v) await act('forget_class', { p_id: c.id }); all = all.filter(c => !v.includes(c)); list(); }));
+      if (V.length === 1) return here && V[0].some(c => c.here) ? [h('div.pickc.have', null, h('div', null, h('b', null, V[0][0].name), h('p', null, 'already in this game')))] : [one(V[0])];
+      return open === n ? V.map(one) : [h('div.pickc', null, h('button', { onclick: () => { open = n; list(); } }, h('b', null, V[0][0].name), h('p', null, `${V.length} versions`), games(V.flat())))];
+    }) : [h('p.mut', null, t ? 'nothing like that yet.' : 'no classes anywhere yet. write the first one.')]));
+  }
+  const b = box('add a class', ({ close }) => [h('button.btn.pri.lg', { onclick: () => { close(); classEdit(null, q); } }, 'write a new one'), find, out], () => gone = true);
+  list(); try { all = await act('class_library'); } catch (e) { all = []; toast(e.message); } list();
+}
+function classEdit(c, hint = '') {
+  let name = c?.name || hint, { ws, spans } = C.open(c?.body || ''), ex = [...(c?.examples || [])];
+  const marks = h('div.marks'), exs = h('div.col'), nm = h('input.in', { value: name, maxLength: 40, placeholder: 'vampire', autocapitalize: 'off', oninput: () => name = nm.value });
+  const ta = h('textarea.in', { value: ws.join(' '), rows: 2, maxLength: 360, placeholder: 'this vampire is a _, tormented by _.', autocapitalize: 'off', oninput: () => { const w = C.words(ta.value), same = w.length === ws.length && w.every((x, i) => x.includes('_') === ws[i].includes('_')); ws = w; if (!same) spans = C.guess(ws); show(true); } });
+  function show(all) {
+    marks.replaceChildren(...(spans.length ? ws.flatMap((w, i) => { const k = spans.findIndex(([a, b]) => i >= a && i <= b), s = spans[k], cls = k < 0 ? '' : '.own' + (i === s[0] ? '.a' : '') + (i === s[1] ? '.z' : ''), t = w.replace(/_/g, '___'); return w.includes('_') ? [h('span.w.hole' + cls, null, t)] : [h('button.w' + cls, { 'aria-pressed': String(k >= 0), onclick: () => { spans = C.toggle(ws, spans, i); show(); } }, t)]; }) : [h('p.mut.sm', null, 'write the sentence first. each _ is a blank for the player to fill in.')]));
+    if (all) exs.replaceChildren(...spans.map((_, i) => h('input.in', { value: ex[i] || '', maxLength: 80, placeholder: 'blank ' + (i + 1), 'aria-label': 'example ' + (i + 1), autocapitalize: 'off', oninput: e => ex[i] = e.target.value }))); exw.hidden = !spans.length;
+  }
+  const exw = h('section', null, h('h3', null, 'examples'), h('p.mut.sm', null, 'optional. shown faintly in each blank to get players going.'), exs);
+  show(true);
+  box(c ? c.name : 'new class', ({ close }) => [h('label.f', null, 'name', nm), h('label.f', null, 'sentence', ta),
+    h('section', null, h('h3', null, 'aspects'), h('p.mut.sm', null, 'the highlighted words become the aspect\'s name. tap a word to add or remove it.'), marks), exw,
+    h('div.row', null, h('button.btn.pri.lg.grow', { onclick: go(async () => { if (ws.some(w => w.split('_').length > 2)) throw new Error('put a space between blanks'); await act('save_class', { p_id: c?.id || null, p_name: name, p_body: C.build(ws, spans), p_examples: spans.map((_, i) => ex[i] || '') }); close(); await S.sync(); classBox(); }) }, 'save'),
+      c && twice('.lg', 'remove', async () => { await act('drop_class', { p_id: c.id }); close(); await S.sync(); classBox(); }))]);
 }
 
 // ---------- menu, notifications ----------
@@ -492,14 +547,22 @@ function menu() {
     h('button.btn.ghost', { onclick: () => { store.set('last', null); history.replaceState(null, '', location.pathname + location.search); route(); } }, 'all your games')]);
 }
 function roomBox() {
-  const n = h('input.in', { value: S.room.name, maxLength: 60 }), t = h('textarea.in', { value: S.room.templates.join('\n'), rows: 5 }), look = Look.clean(S.room.look), pick = lookPicker(look); let kept = false;
-  box('game settings', ({ close }) => [h('label.f', null, 'name', n), h('label.f', null, 'character templates, one per line. each _ becomes an aspect', t), pick,
-    h('button.btn.pri', { onclick: go(async () => { const T = t.value.split('\n').map(x => x.trim()).filter(Boolean); if (!T.length || T.some(x => { const k = x.split('_').length - 1; return k < 1 || k > 6; })) throw new Error('each template needs 1 to 6 blanks'); await act('update_room', { p_name: n.value, p_templates: T, p_look: look }); kept = true; close(); S.sync(); }) }, 'save'),
+  const n = h('input.in', { value: S.room.name, maxLength: 60 }), look = Look.clean(S.room.look), pick = lookPicker(look); let kept = false;
+  box('game settings', ({ close }) => [h('label.f', null, 'name', n), pick,
+    h('button.btn.pri', { onclick: go(async () => { await act('update_room', { p_name: n.value, p_look: look }); kept = true; close(); S.sync(); }) }, 'save'),
     h('section.danger', null, h('h3', null, 'delete this game'), h('p.mut.sm', null, 'removes every message, character and player, for everyone. there\'s no undo.'), h('div', null, twice('', 'delete game', async () => { const c = S.code; await act('delete_room'); kept = true; close(); games.put(c, null); store.set('t:' + c, null); store.set('last', null); history.replaceState(null, '', location.pathname + location.search); route(); toast('deleted'); })))], () => { if (!kept && S) Look.apply(S.room.look); });
 }
 // ---------- boot ----------
 // iphone: only take over the height while the keyboard is up. the rest of the time the page fills the screen by itself.
-const vv = window.visualViewport; if (vv && ios) { const f = () => { const up = window.innerHeight - vv.height > 120, r = document.documentElement; r.classList.toggle('kb', up); up ? r.style.setProperty('--vh', vv.height + 'px') : r.style.removeProperty('--vh'); scrollTo(0, 0); }; vv.addEventListener('resize', f); addEventListener('orientationchange', f); f(); }
+const vv = window.visualViewport; if (vv && ios) {
+  let tall = vv.height; const R = document.documentElement;
+  const f = () => {
+    tall = Math.max(tall, vv.height); const up = tall - vv.height > 120; R.classList.toggle('kb', up);
+    if (up) { R.style.setProperty('--vh', vv.height + 'px'); R.style.setProperty('--kb', Math.max(0, window.innerHeight - vv.height - vv.offsetTop) + 'px'); } else { R.style.removeProperty('--vh'); R.style.removeProperty('--kb'); }
+    scrollTo(0, 0); if (up) { const a = document.activeElement; if (a?.closest?.('dialog')) requestAnimationFrame(() => a.scrollIntoView({ block: 'nearest' })); } // popups ride above the keyboard too
+  };
+  vv.addEventListener('resize', f); vv.addEventListener('scroll', f); addEventListener('orientationchange', () => { tall = 0; setTimeout(f, 300); }); f();
+}
 addEventListener('resize', () => S?.me && (drawTabs(), markRead()));
 try { navigator.serviceWorker?.register('sw.js').catch(() => {}); } catch {}
 route();

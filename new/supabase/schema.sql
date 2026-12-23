@@ -10,7 +10,6 @@ create table app.rooms (
   name text not null,
   rev bigint not null default 1,
   scene text not null default '',
-  templates jsonb not null default '["this character is a _ who''s good at _ but bad at _ and likes to _."]',
   fight jsonb,
   look jsonb not null default '{}',
   created_at timestamptz not null default now()
@@ -40,10 +39,23 @@ create table app.characters (
   template text not null default '',
   aspects jsonb not null default '[]',
   notes text not null default '',
+  class text not null default '',
   created_at timestamptz not null default now()
 );
 create index characters_room on app.characters (room_id);
 create index characters_owner on app.characters (owner);
+-- classes are shared by every game on the site. a game uses copies, so changing one never touches another game.
+create table app.classes (
+  id uuid primary key default gen_random_uuid(),
+  room_id uuid references app.rooms on delete set null,
+  game text not null,
+  name text not null,
+  body text not null,
+  examples jsonb not null default '[]',
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+create index classes_room on app.classes (room_id);
 create table app.messages (
   id bigint generated always as identity primary key,
   room_id uuid not null references app.rooms on delete cascade,
@@ -76,6 +88,7 @@ alter table app.rooms enable row level security;
 alter table app.members enable row level security;
 alter table app.tokens enable row level security;
 alter table app.characters enable row level security;
+alter table app.classes enable row level security;
 alter table app.messages enable row level security;
 alter table app.push_subs enable row level security;
 alter table app.push_keys enable row level security;
@@ -164,6 +177,14 @@ begin
   return o;
 end $$;
 
+create function app.room_classes(r uuid) returns jsonb language sql stable set search_path = '' as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'body', body, 'examples', examples) order by created_at), '[]') from app.classes where room_id = r and active $$;
+
+-- a plain npc's only aspect is its own name, so don't say the name twice
+create function app.loss(nm text, asp text, n int) returns text language sql immutable set search_path = '' as $$
+  select case when n = 0 and asp = nm then nm || ' is out' when n = 0 then nm || ' is out: ' || asp || ' hit 0'
+    when asp = nm then nm || ' loses a die (' || n || ' left)' else nm || ' loses a die from ' || asp || ' (' || n || ' left)' end $$;
+
 -- ---------- rooms and players ----------
 create function public.create_room(p_room text, p_name text, p_look jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -229,7 +250,7 @@ begin
     order by x.id desc limit case when p_since = 0 then 150 else 1000 end) q;
   return jsonb_build_object('rev', r.rev, 'messages', ms,
     'me', jsonb_build_object('id', m.id, 'name', m.name, 'gm', m.is_gm, 'prefs', m.prefs),
-    'room', jsonb_build_object('code', r.code, 'topic', r.topic, 'name', r.name, 'scene', r.scene, 'templates', r.templates, 'fight', r.fight, 'look', r.look),
+    'room', jsonb_build_object('code', r.code, 'topic', r.topic, 'name', r.name, 'scene', r.scene, 'classes', app.room_classes(r.id), 'fight', r.fight, 'look', r.look),
     'members', (select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'gm', is_gm) order by created_at) from app.members where room_id = r.id),
     'characters', (select coalesce(jsonb_agg(to_jsonb(c) - 'room_id' order by c.npc, c.created_at), '[]') from app.characters c
       where c.room_id = r.id and (m.is_gm or not c.npc)));
@@ -244,13 +265,12 @@ begin
       and (visible_to is null or m.id = any(visible_to)) order by id desc limit 100) q);
 end $$;
 
-create function public.update_room(p_token text, p_name text default null, p_templates jsonb default null, p_look jsonb default null) returns void
+create function public.update_room(p_token text, p_name text default null, p_look jsonb default null) returns void
 language plpgsql security definer set search_path = '' as $$
 declare m app.members := app.me(p_token);
 begin
   if not m.is_gm then raise exception 'gm only'; end if;
-  if p_templates is not null and (jsonb_typeof(p_templates) <> 'array' or length(p_templates::text) > 8000) then raise exception 'templates are too long'; end if;
-  update app.rooms set name = coalesce(nullif(app.clean(p_name, 60), ''), name), templates = coalesce(p_templates, templates),
+  update app.rooms set name = coalesce(nullif(app.clean(p_name, 60), ''), name),
     look = case when p_look is null then look else app.look(p_look) end where id = m.room_id;
   perform app.bump(m.room_id);
 end $$;
@@ -323,7 +343,7 @@ begin
 end $$;
 
 -- ---------- characters ----------
-create function public.save_character(p_token text, p_id uuid, p_name text, p_npc boolean, p_template text, p_aspects jsonb, p_notes text)
+create function public.save_character(p_token text, p_id uuid, p_name text, p_npc boolean, p_template text, p_aspects jsonb, p_notes text, p_class text default '')
 returns uuid language plpgsql security definer set search_path = '' as $$
 declare m app.members := app.me(p_token); a jsonb; o app.characters; nm text := app.clean(p_name, 60); i uuid;
 begin
@@ -336,8 +356,8 @@ begin
   if exists (select 1 from jsonb_array_elements(a) x where x->>'text' = '') then raise exception 'fill in every aspect'; end if;
   if p_id is null then
     if (select count(*) from app.characters where room_id = m.room_id) >= 200 then raise exception 'too many characters'; end if;
-    insert into app.characters (room_id, owner, npc, name, template, aspects, notes)
-      values (m.room_id, m.id, m.is_gm and coalesce(p_npc, false), nm, app.clean(p_template, 400), a, app.clean(p_notes, 8000)) returning id into i;
+    insert into app.characters (room_id, owner, npc, name, template, aspects, notes, class)
+      values (m.room_id, m.id, m.is_gm and coalesce(p_npc, false), nm, app.clean(p_template, 400), a, app.clean(p_notes, 8000), app.clean(p_class, 40)) returning id into i;
   else
     o := app.char_for(m, p_id); i := o.id;
     update app.characters set name = nm, aspects = a, notes = app.clean(p_notes, 8000) where id = i;
@@ -354,6 +374,60 @@ begin
     then raise exception 'they''re in a fight'; end if;
   delete from app.characters where id = c.id;
   perform app.bump(m.room_id);
+end $$;
+
+-- ---------- classes ----------
+-- the sentence marks each aspect with brackets around exactly one blank: a [_] who's [good at _]
+create function public.save_class(p_token text, p_id uuid, p_name text, p_body text, p_examples jsonb default '[]') returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare m app.members := app.me(p_token); nm text := app.clean(p_name, 40); b text := app.clean(p_body, 400); n int; ex jsonb; i uuid;
+begin
+  if not m.is_gm then raise exception 'gm only'; end if;
+  if nm = '' then raise exception 'give the class a name'; end if;
+  n := length(b) - length(replace(b, '_', ''));
+  if n not between 1 and 6 then raise exception 'a class needs 1 to 6 blanks'; end if;
+  if regexp_replace(b, '\[[^][_]*_[^][_]*\]', '', 'g') ~ '[][_]' then raise exception 'every blank needs its own aspect'; end if;
+  if jsonb_typeof(coalesce(p_examples, '[]')) <> 'array' then raise exception 'bad examples'; end if;
+  select coalesce(jsonb_agg(app.clean(x, 80) order by o), '[]') into ex from jsonb_array_elements_text(coalesce(p_examples, '[]')) with ordinality t(x, o) where o <= n;
+  if p_id is null then
+    if (select count(*) from app.classes where room_id = m.room_id and active) >= 40 then raise exception 'that''s a lot of classes. remove one first'; end if;
+    insert into app.classes (room_id, game, name, body, examples) values (m.room_id, (select name from app.rooms where id = m.room_id), nm, b, ex) returning id into i;
+  else
+    update app.classes set name = nm, body = b, examples = ex where id = p_id and room_id = m.room_id and active returning id into i;
+    if i is null then raise exception 'no such class'; end if;
+  end if;
+  perform app.bump(m.room_id);
+  return i;
+end $$;
+
+-- takes it out of this game. it stays in the shared list.
+create function public.drop_class(p_token text, p_id uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+declare m app.members := app.me(p_token);
+begin
+  if not m.is_gm then raise exception 'gm only'; end if;
+  update app.classes set active = false where id = p_id and room_id = m.room_id;
+  perform app.bump(m.room_id);
+end $$;
+
+create function public.class_library(p_token text) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare m app.members := app.me(p_token);
+begin
+  if not m.is_gm then raise exception 'gm only'; end if;
+  return (select coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name, 'body', c.body, 'examples', c.examples, 'game', coalesce(r.name, c.game),
+      'here', c.active and c.room_id is not distinct from m.room_id, 'mine', not (c.active and c.room_id is not null) and (c.room_id is null or c.room_id = m.room_id)) order by lower(c.name), c.created_at desc), '[]')
+    from (select * from app.classes order by created_at desc limit 1000) c left join app.rooms r on r.id = c.room_id);
+end $$;
+
+-- clears one out of the shared list: only leftovers from this game or from deleted games
+create function public.forget_class(p_token text, p_id uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+declare m app.members := app.me(p_token);
+begin
+  if not m.is_gm then raise exception 'gm only'; end if;
+  delete from app.classes where id = p_id and (room_id is null or (room_id = m.room_id and not active));
+  if not found then raise exception 'another game is still using that'; end if;
 end $$;
 
 -- ---------- dice ----------
@@ -457,7 +531,7 @@ begin
     left_ := app.set_cur(l.id, la->>'id', -1);
     select coalesce(jsonb_agg(jsonb_build_object('text', x->'text', 'cur', x->'cur', 'rating', x->'rating') order by n) filter (where x->'cur' <> x->'rating'), '[]') into hurt
       from app.characters ch, jsonb_array_elements(ch.aspects) with ordinality t(x, n) where ch.id = l.id;
-    lines := array[case when left_ = 0 then l.name || ' is out: ' || (la->>'text') || ' hit 0' else l.name || ' loses a die from ' || (la->>'text') || ' (' || left_ || ' left)' end];
+    lines := array[app.loss(l.name, la->>'text', left_)];
     f := jsonb_set(f, '{fighters}', (select jsonb_agg(case when e->>'char' = l.id::text then e || jsonb_build_object('hurt', hurt, 'out', left_ = 0) else e end order by n)
       from jsonb_array_elements(f->'fighters') with ordinality t(e, n)));
   end if;
