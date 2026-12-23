@@ -65,8 +65,12 @@ label.f{display:grid;gap:8px;font-weight:600}label.f .in{font-weight:400}
 .mm{position:absolute;right:-6px;top:0;width:36px;height:26px;border-radius:7px;color:var(--fg);text-align:center;font:600 15px/1 var(--sans);opacity:0;letter-spacing:1px;z-index:1}.mm:hover{background:var(--line2)}.m.card .mm{top:12px;right:12px}.m.scene .mm{top:28px}
 .m.mine:hover>.mm,.mm:focus-visible{opacity:1}
 @media(hover:none){.mm{display:none}.m.mine:not(.held)::before{opacity:0}.m.mine>time{visibility:visible!important}.m.mine{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}}
+/* speech is set like dialogue: who, then the line itself, indented and in quotes */
+.pane.game .m.say .b{display:block;padding-left:22px;color:var(--fg);text-indent:-.45em}.pane.game .m.say .who small{font-size:14px;margin-left:6px;color:var(--mut)}.pane.game .m.say:not(.first){margin-top:4px}
+.try{font-size:17px;font-weight:600;line-height:1.35;margin-bottom:-4px}
 /* once the moment has passed, results read as one quiet line. tap to open them again */
-.pane.game .m.past{margin-top:12px}.pane.game .m.past+.past{margin-top:4px}.line{display:block;width:100%;font:400 14px/1.55 var(--sans);color:var(--mut);white-space:normal}.line:hover{color:var(--fg)}.m.do .line{margin-top:3px}
+.line{display:block;width:100%;font:400 14px/1.55 var(--sans);color:var(--mut);white-space:normal}.line:hover{color:var(--fg)}.m.do .line{margin-top:3px}
+.line.out{font-size:16px}.out .what{color:var(--fg);font-weight:600;margin-right:9px}.out b{font-weight:700}.out .how{display:block;font-size:13.5px;margin-top:1px}.out:hover .what{text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:4px}.pane.game .m.past{margin-top:20px}.pane.game .m.past+.past{margin-top:12px}.m.do .out{margin-top:6px}.pane.game .m.gone{padding:0;margin:0}
 .ghost-card{position:absolute!important;inset:0 0 auto 0;margin:0!important;pointer-events:none}
 /* results */
 .card{border:1px solid var(--line);background:color-mix(in srgb,var(--card) 82%,transparent);box-shadow:var(--up);border-radius:16px;padding:18px;display:grid;gap:12px;white-space:normal}

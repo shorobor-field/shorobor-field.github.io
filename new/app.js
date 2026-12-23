@@ -264,6 +264,9 @@ async function older() {
   const ids = [...S.msgs.keys()], r = await act('older', { p_before: Math.min(...ids) }); if (r.length < 100) S.more = false;
   const p = S.ui.panes[S.tab], hgt = p.scroll.scrollHeight; r.forEach(m => S.msgs.set(m.id, m)); S.fresh = new Set(); draw(); p.scroll.scrollTop = p.scroll.scrollHeight - hgt;
 }
+// spoken lines get their quote marks here, so nobody has to type them
+const quoted = t => ['\u201c', ...rich(t.trim().replace(/^["\u201c]([^"\u201c\u201d]*)["\u201d]$/, '$1')), '\u201d'];
+const attempt = d => S.msgs.get(d.call)?.body || '';
 function msg(m, prev, k) {
   const isNew = S.fresh.has(m.id) ? '.new' : '', d = m.data;
   const can = (m.member_id === S.me.id || (S.me.gm && !m.visible_to)) && (!['roll', 'attack', 'clash'].includes(m.kind) || S.me.gm || m.member_id === S.me.id);
@@ -278,24 +281,28 @@ function msg(m, prev, k) {
   const pairs = x => [x.good.length > 0 && h('div.good', null, `${x.name ? x.name + ', ' : ''}pair of ${x.good.join('s, ')}s: something good happens`), x.bad.length > 0 && h('div.badt', null, `${x.name ? x.name + ', ' : ''}pair of ${x.bad.join('s, ')}s: something bad happens`)];
   const pairLine = x => [...x.good.map(v => `${x.name ? x.name + '\'s ' : ''}pair of ${v}s, something good`), ...x.bad.map(v => `${x.name ? x.name + '\'s ' : ''}pair of ${v}s, something bad`)];
   const big = latest(m) || S.opened.has(m.id), mark = big ? { 'data-big': m.id } : { 'data-past': m.id }, fold = !latest(m) && S.opened.has(m.id) ? { ...tap, ...mark, onclick: flip(m) } : { ...tap, ...mark };
-  if (m.kind === 'clash' && !big) return h('div.m.do' + isNew + cls, fold, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), h('button.line', { 'aria-expanded': 'false', onclick: flip(m) }, [`${plural(d.a.evens, 'even')} to ${d.d.evens}`, ...d.lines, ...pairLine(d.a), ...pairLine(d.d)].join('. ') + '.'), dots);
+  if (m.kind === 'clash' && !big) return h('div.m.do' + isNew + cls, fold, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), h('button.line.out', { 'aria-expanded': 'false', onclick: flip(m) }, h('span.what', null, d.lines.join('. ')), h('span.how', null, [`${d.a.name} ${plural(d.a.evens, 'even')}, ${d.d.name} ${d.d.evens}`, ...pairLine(d.a), ...pairLine(d.d)].join('. ') + '.')), dots);
   if (m.kind === 'clash') return h('div.m.do' + isNew + cls, fold, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), h('div.used', null, 'with ' + d.d.aspect),
     h('div.card.clash', null, h('div.vs', null, [[d.a, d.d], [d.d, d.a]].map(([x, y]) => h('div' + (x.evens < y.evens ? '.lost' : ''), null, h('b', { style: `color:${hue(x.name)}` }, x.name), h('span.asp', null, x.aspect), h('strong', null, x.evens), h('span.n', null, x.evens === 1 ? 'even' : 'evens'), h('div.dice', null, x.rolls.map(die))))),
       h('div.end', null, d.lines.map(l => h('div', null, l))), [d.a, d.d].flatMap(pairs)), dots);
+  if (m.kind === 'call' && !callOpen(m) && [...S.msgs.values()].some(x => x.kind === 'roll' && x.data.call === m.id)) return h('div.m.gone', { 'data-past': m.id }); // the roll itself says what it was for
   if (m.kind === 'call' && !callOpen(m)) return h('div.m.past' + isNew + cls, { ...tap, 'data-past': m.id }, h('span.line', null, `roll called${m.body ? ': ' + m.body : ''}. ${LEVELS[d.difficulty]}, needs ${plural(d.difficulty, 'even')}${d.names ? ', for ' + d.names.join(', ') : ''}.`), dots);
   if (m.kind === 'call') return h('div.m.card.call' + isNew + cls, { ...tap, 'data-big': m.id }, h('div', null, h('div.big', null, m.body || 'roll for it'), h('div.mut', null, `${LEVELS[d.difficulty]}, needs ${plural(d.difficulty, 'even')}`, d.names ? `, for ${d.names.join(', ')}` : '')), callPart(m), dots);
-  if (m.kind === 'roll' && !big) return h('div.m.past' + isNew + cls, fold, h('button.line', { 'aria-expanded': 'false', onclick: flip(m) }, h('b', { style: `color:${hue(m.speaker)}` }, m.speaker), ` rolls ${d.aspect || plural(d.rolls.length, 'die').replace('dies', 'dice')}: ` + [plural(d.evens, 'even') + (d.success == null ? '' : d.success ? ', success' : ', failure'), ...pairLine({ good: d.good, bad: d.bad })].join('. ') + '.'), dots);
+  if (m.kind === 'roll' && !big) return h('div.m.past' + isNew + cls, fold, h('button.line.out', { 'aria-expanded': 'false', onclick: flip(m) },
+    h('span.what', null, attempt(d) || `${m.speaker}'s roll`), h('b' + (d.success == null ? '' : d.success ? '.good' : '.badt'), null, d.success == null ? plural(d.evens, 'even') : d.success ? 'success' : 'failure'),
+    h('span.how', null, h('span', { style: `color:${hue(m.speaker)}` }, m.speaker), ` with ${d.aspect || plural(d.rolls.length, 'die').replace('dies', 'dice')}. ` + [d.difficulty ? `${plural(d.evens, 'even')}, needed ${d.difficulty}` : plural(d.evens, 'even'), ...pairLine({ good: d.good, bad: d.bad })].join('. ') + '.')), dots);
   if (m.kind === 'roll') {
     const fx = isNew ? (d.good.length ? '.bloom' : d.bad.length ? '.blot' : '.new') : '', need = d.difficulty;
     return h('div.m.card.roll' + fx + cls, fold,
       h('div.hd', null, h('b', { style: `color:${hue(m.speaker)}` }, m.speaker), h('span.asp', null, d.aspect || plural(d.rolls.length, 'die').replace('dies', 'dice'))),
+      attempt(d) && h('div.try', null, attempt(d)),
       h('div.res', null, h('span.big' + (d.success == null ? '' : d.success ? '.good' : '.badt'), null, d.success == null ? plural(d.evens, 'even') : d.success ? 'success' : 'failure')),
       need && h('div.mut', null, `${plural(d.evens, 'even')}, ${LEVELS[need]} needs ${need}`),
       h('div.dice', null, d.rolls.map(die)), pairs({ good: d.good, bad: d.bad }), dots);
   }
   const cont = prev && prev.kind === 'say' && prev.speaker === m.speaker && !d.to === !prev.data.to && d.to === prev.data.to && new Date(m.created_at) - new Date(prev.created_at) < 3e5;
   const quiet = d.to && (m.member_id === S.me.id ? 'quietly, to ' + d.to : 'quietly, to you');
-  return h('div.m.say' + (cont ? '' : '.first') + isNew + cls + (d.to ? '.wh' : ''), tap, time, !cont && h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker, quiet && h('small', null, quiet)), h('span.b', null, rich(m.body)), m.edited && h('small', null, 'edited'), dots);
+  return h('div.m.say' + (cont ? '' : '.first') + isNew + cls + (d.to ? '.wh' : ''), tap, time, !cont && h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker, k === 'game' && h('small', null, 'says'), quiet && h('small', null, quiet)), h('span.b', null, k === 'game' ? quoted(m.body) : rich(m.body)), m.edited && h('small', null, 'edited'), dots);
 }
 const answered = (m, c) => [...S.msgs.values()].some(x => x.kind === 'roll' && x.data.call === m.id && x.data.char === c.id);
 // a call stays big while somebody can still answer it
