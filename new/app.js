@@ -315,8 +315,10 @@ async function send(k) {
   else if (/^\/narrate\s/i.test(t)) q = () => act('say', { p_channel: 'game', p_kind: 'narrate', p_body: t.slice(9) });
   else if (k === 'table') q = () => act('say', { p_channel: k, p_kind: 'say', p_body: t, p_to: S.whisper });
   else q = () => act('say', { p_channel: k, p_kind: c ? S.mode : 'narrate', p_body: t, p_char: c?.id });
-  p.busy = true; p.ta.value = ''; p.send.disabled = true;
-  try { notify(await q()); await S.sync(); } catch (e) { if (!p.ta.value) { p.ta.value = raw; p.send.disabled = false; } toast(e.message); } finally { p.busy = false; }
+  // sends go out in order, and you can keep typing while the last one is on its way
+  p.ta.value = ''; p.send.disabled = true;
+  p.queue = (p.queue || Promise.resolve()).then(async () => { try { notify(await q()); S?.sync(); } catch (e) { if (!p.ta.value) { p.ta.value = raw; p.send.disabled = false; } toast(e.message); } });
+  return p.queue;
 }
 
 // ---------- dialogs ----------
