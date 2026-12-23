@@ -159,6 +159,7 @@ let running = 0;
 const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 export function throwDice(canvas, groups, { speed = 1, plain = false, sound } = {}) {
   if (!setup(canvas)) return Promise.resolve();
+  if (canvas.showPopover) try { canvas.popover = 'manual'; if (canvas.matches(':popover-open')) canvas.hidePopover(); canvas.showPopover(); } catch {} // stay above open dialogs
   const id = ++running, dpr = Math.min(devicePixelRatio || 1, 2), W = canvas.clientWidth, Hh = canvas.clientHeight;
   canvas.width = W * dpr; canvas.height = Hh * dpr; gl.viewport(0, 0, canvas.width, canvas.height);
   const asp = W / Hh, half = FOV * Math.hypot(...EYE), bx = Math.max(1.6, Math.min(6, half * asp * .9)), bz = 3.7;
@@ -207,7 +208,7 @@ export function throwDice(canvas, groups, { speed = 1, plain = false, sound } = 
       });
       if (after > tell && !told) { told = true; done(); }
       if (after > (plain ? 1.2 : any ? 1.9 : .8)) canvas.classList.remove('on');
-      if (after < 2.5) requestAnimationFrame(tick);
+      if (after < 2.5) requestAnimationFrame(tick); else try { canvas.hidePopover?.(); } catch {}
     })(t0);
   });
 }
