@@ -91,7 +91,7 @@ const VS = `attribute vec3 a;uniform mat4 V;uniform mat3 M,R;uniform vec3 P;unif
 void main(){o=a;w=M*(R*a)+P;if(S>1.5){w=vec3(P.x+a.x*3.4,.002,P.z+a.z*3.4);}else if(S>.5){w=vec3(w.x+w.y*.38,.004,w.z+w.y*.22);}gl_Position=V*vec4(w,1.);}`;
 const FS = `precision highp float;varying vec3 o,w;uniform mat3 M,R;uniform float S,G,F;uniform vec3 C,K,E;
 void near(vec2 u,vec2 c,inout float m){m=min(m,length(u-c));}
-void main(){if(S>1.5){float a=1.-smoothstep(.12,.5,length(o.xz));gl_FragColor=vec4(vec3(.16,.95,.42)*a*a*.55*G,0.);return;}if(S>.5){gl_FragColor=vec4(0.,0.,0.,.4*F);return;}
+void main(){if(S>1.5){float a=1.-smoothstep(.12,.5,length(o.xz));gl_FragColor=vec4(vec3(.12,.7,.33)*a*a*.4*G,0.);return;}if(S>.5){gl_FragColor=vec4(0.,0.,0.,.4*F);return;}
 vec3 d=abs(o),fn;vec2 u;float v;
 if(d.x>d.y&&d.x>d.z){u=o.yz;v=o.x>0.?2.:5.;fn=vec3(sign(o.x),0.,0.);}else if(d.y>d.z){u=o.xz;v=o.y>0.?1.:6.;fn=vec3(0.,sign(o.y),0.);}else{u=o.xy;v=o.z>0.?3.:4.;fn=vec3(0.,0.,sign(o.z));}
 float q=.25,m=9.;
@@ -104,7 +104,7 @@ vec3 n=normalize(M*(R*mix(fn,normalize(o),corner))),L=normalize(vec3(-.5,1.,-.15
 float df=max(dot(n,L),0.),sp=pow(max(dot(n,normalize(L+t)),0.),60.);
 float edge=smoothstep(.482,.497,max(abs(u.x),abs(u.y)))*(1.-corner);
 vec3 b=C*(.3+.76*df)+sp*.2+edge*(.05+.1*df);
-vec3 green=vec3(.2,.95,.45);
+vec3 green=vec3(.17,.8,.4);
 float rim=pow(1.-max(dot(n,t),0.),2.);
 b=mix(b,green*(.62+.5*df)+vec3(.5,1.,.65)*(rim*.35+edge*.9)+sp*.25,min(G,1.)*.92)+green*max(G-1.,0.)*.5;
 vec3 k=mix(K*(.55+.5*df),vec3(.01,.16,.07),min(G,1.));
@@ -154,61 +154,77 @@ function view(asp) {
 }
 
 // groups: [{rolls:[..], seed}]. resolves when the dice have landed; the canvas fades on its own.
-let running = 0;
+let running = 0, stage;
+const css = k => getComputedStyle(document.documentElement).getPropertyValue(k);
+function tallies(groups, at) { // the running count, one per roller, sitting above their dice
+  stage.querySelectorAll('.tally').forEach(e => e.remove());
+  return groups.map((g, i) => { const e = document.createElement('div'); e.className = 'tally'; const n = document.createElement('b'); if (g.name) { const s = document.createElement('span'); s.textContent = g.name; s.style.color = g.color || ''; e.append(s); } e.append(n); e.style.left = at[i][0] + 'px'; e.style.top = at[i][1] + 'px'; stage.append(e); return { e, n }; });
+}
 // plain: just show off the dice, nothing lights up and they all fade away.
 const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 export function throwDice(canvas, groups, { speed = 1, plain = false, sound } = {}) {
+  if (canvas.parentElement.id !== 'stage') { stage = document.createElement('div'); stage.id = 'stage'; canvas.replaceWith(stage); stage.append(canvas); }
   if (!setup(canvas)) return Promise.resolve();
-  if (canvas.showPopover) try { canvas.popover = 'manual'; if (canvas.matches(':popover-open')) canvas.hidePopover(); canvas.showPopover(); } catch {} // stay above open dialogs
+  if (stage.showPopover) try { stage.popover = 'manual'; if (stage.matches(':popover-open')) stage.hidePopover(); stage.showPopover(); } catch {} // stay above open dialogs
   const id = ++running, dpr = Math.min(devicePixelRatio || 1, 2), W = canvas.clientWidth, Hh = canvas.clientHeight;
   canvas.width = W * dpr; canvas.height = Hh * dpr; gl.viewport(0, 0, canvas.width, canvas.height);
   const asp = W / Hh, half = FOV * Math.hypot(...EYE), bx = Math.max(1.6, Math.min(6, half * asp * .9)), bz = 3.7;
   const vals = groups.flatMap((g, i) => g.rolls.map(v => ({ v, i }))).slice(0, 14);
   const { frames, hits } = simulate(vals.length, groups[0].seed | 0, bx, bz), last = frames[frames.length - 1];
   const R = vals.map((d, i) => relabel(d.v, upAxis(last[i].q)).flat());
-  const css = getComputedStyle(document.documentElement), col = k => hex(css.getPropertyValue(k));
+  const col = k => hex(css(k));
   const body = [col('--die'), col('--die2')], ink = [col('--pip'), col('--pip2')];
   gl.uniformMatrix4fv(U.V, false, view(asp)); gl.uniform3fv(U.E, EYE);
-  canvas.classList.add('on');
-  sound?.({ hits, land: (frames.length - 1) / 60, evens: plain ? [] : groups.map(g => g.rolls.filter(v => v % 2 === 0).length), speed });
-  // evens snap together like magnets: work out where each one ends up, in a loose row with room between them
-  const pull = {}, lit = j => !plain && vals[j].v % 2 === 0;
+  // evens slide into line, then get counted: each lifts a little and comes down hard, lighting up as it lands
+  const pull = {}, beats = [], spots = [], lit = j => !plain && vals[j].v % 2 === 0, clamp = v => Math.max(0, Math.min(1, v));
+  const end = (frames.length - 1) / 60, total = groups.reduce((s, g) => s + Math.max(1, g.rolls.filter(v => v % 2 === 0).length), 0), step = Math.max(.24, Math.min(.36, 2.6 / total));
+  let clock = 1.3;
   if (!plain) groups.forEach((_, g) => {
-    const E = vals.map((d, j) => j).filter(j => vals[j].i === g && vals[j].v % 2 === 0); if (E.length < 2) return;
-    const gap = 1.3, cols = Math.min(E.length <= 3 ? E.length : Math.ceil(Math.sqrt(E.length)), Math.max(1, Math.floor(bx * 2 / gap))), rows = Math.ceil(E.length / cols);
-    const mean = k => E.reduce((s, j) => s + last[j].p[k], 0) / E.length, lim = (v, m) => Math.max(-m, Math.min(m, v));
-    const cx = lim(mean(0), Math.max(0, bx - cols * gap / 2)), cz = groups.length > 1 ? (g ? 1.7 : -1.7) : lim(mean(2), Math.max(0, bz - rows * gap / 2));
+    const E = vals.map((d, j) => j).filter(j => vals[j].i === g && lit(j)), gap = 1.3, cols = Math.max(1, Math.min(E.length, Math.floor(bx * 2 / gap))), rows = Math.max(1, Math.ceil(E.length / cols));
+    const mean = k => E.reduce((s, j) => s + last[j].p[k], 0) / (E.length || 1), lim = (v, m) => Math.max(-m, Math.min(m, v));
+    const duel = groups.length > 1, cx = duel ? 0 : lim(mean(0), Math.max(0, bx - Math.max(cols, 2) * gap / 2)), cz = duel ? (g ? 2.4 : -1.7) : lim(mean(2), Math.max(0, bz - rows * gap / 2 - .8));
+    spots.push([cx, cz - rows * gap / 2 - .75]);
     E.sort((a, b) => last[a].p[2] - last[b].p[2]);
+    if (g) clock += .3;
     for (let r = 0; r < rows; r++) { const row = E.slice(r * cols, (r + 1) * cols).sort((a, b) => last[a].p[0] - last[b].p[0]);
       row.forEach((j, c) => {
         const h = mat(last[j].q).find(a => Math.abs(a[1]) < .5), an = Math.atan2(h[2], h[0]), off = an - Math.round(an / (Math.PI / 2)) * Math.PI / 2;
-        pull[j] = { p: [cx + (c - (row.length - 1) / 2) * gap, .5, cz + (r - (rows - 1) / 2) * gap], q: norm(qmul([0, Math.sin(off / 2), 0, Math.cos(off / 2)], last[j].q)) };
+        pull[j] = { p: [cx + (c - (row.length - 1) / 2) * gap, .5, cz + (r - (rows - 1) / 2) * gap], q: norm(qmul([0, Math.sin(off / 2), 0, Math.cos(off / 2)], last[j].q)), hit: clock };
+        beats.push({ g, t: clock, n: beats.filter(b => b.g === g).length + 1 }); clock += step;
       }); }
+    if (!E.length) { beats.push({ g, t: clock, n: 0 }); clock += step; }
   });
-  const any = !plain && vals.some(d => d.v % 2 === 0), magnets = Object.keys(pull).length > 0, tell = any ? (magnets ? 1.0 : .7) : .6, clamp = v => Math.max(0, Math.min(1, v));
+  const over = plain ? .6 : clock - step + .7, V = view(asp);
+  const px = ([x, z]) => { const y = .5, w = V[3] * x + V[7] * y + V[11] * z + V[15]; return [((V[0] * x + V[4] * y + V[8] * z + V[12]) / w * .5 + .5) * W, (.5 - (V[1] * x + V[5] * y + V[9] * z + V[13]) / w * .5) * Hh]; };
+  const marks = tallies(plain ? [] : groups, spots.map(px));
+  stage.classList.toggle('dim', !plain); stage.classList.add('on');
+  sound?.({ hits, land: end, beats, speed });
   return new Promise(done => {
-    const t0 = performance.now(), end = (frames.length - 1) / 60; let told = false;
+    const t0 = performance.now(); let told = false;
     (function tick(now) {
       if (id !== running) { if (!told) done(); return; }
       const t = Math.max(0, (now - t0) / 1000 * speed), k = Math.min(t * 60, frames.length - 1), i = Math.floor(k), fr = frames[i], nx = frames[Math.min(i + 1, frames.length - 1)], m = k - i;
-      const after = t - end, glow = clamp((after - .08) / .25), fade = 1 - clamp((after - (plain ? .7 : .15)) / .4), snap = clamp((after - .3) / .42), sn = snap ** 3, hit = magnets && after > .72 ? Math.exp(-(after - .72) * 7) : 0;
+      const after = t - end, fade = 1 - clamp((after - (plain ? .7 : .25)) / .45), s = clamp((after - .55) / .5), slide = s * s * (3 - 2 * s);
+      const lamp = j => { const h = after - pull[j].hit; return h < 0 ? 0 : 1 + .7 * Math.exp(-h * 9); };
+      const lift = j => { const h = after - pull[j].hit + .2; return h <= 0 || h >= .2 ? 0 : h < .13 ? .42 * Math.sin(h / .13 * Math.PI / 2) : .42 * (1 - ((h - .13) / .07) ** 2); };
+      marks.forEach((m, g) => { const b = beats.filter(b => b.g === g && b.t <= after).pop(); m.e.classList.toggle('on', !!b); if (b) m.n.textContent = b.n; });
       gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      const pose = fr.map((d, j) => { const g = after > 0 && pull[j]; return g ? { p: d.p.map((c, a) => c + (g.p[a] - c) * sn), q: norm(d.q.map((c, a) => c + (g.q[a] - c) * sn)) }
+      const pose = fr.map((d, j) => { const g = after > 0 && pull[j]; return g ? { p: d.p.map((c, a) => c + (g.p[a] - c) * slide + (a === 1 ? lift(j) : 0)), q: norm(d.q.map((c, a) => c + (g.q[a] - c) * slide)) }
         : { p: d.p.map((c, a) => c + (nx[j].p[a] - c) * m), q: norm(d.q.map((c, a) => c + (nx[j].q[a] - c) * m)) }; });
-      if (glow > 0) { // light spilling on the table
-        gl.disable(gl.DEPTH_TEST); gl.uniform1f(U.S, 2); gl.uniform1f(U.G, glow * (1 + hit * .9)); gl.uniform1f(U.F, 1);
-        pose.forEach((d, j) => { if (!lit(j)) return; gl.uniform3fv(U.P, d.p); gl.uniformMatrix3fv(U.M, false, mat(d.q).flat()); gl.uniformMatrix3fv(U.R, false, I3); gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0); });
+      if (!plain && after > 0) { // light spilling on the table
+        gl.disable(gl.DEPTH_TEST); gl.uniform1f(U.S, 2); gl.uniform1f(U.F, 1);
+        pose.forEach((d, j) => { if (!lit(j) || !lamp(j)) return; gl.uniform1f(U.G, lamp(j)); gl.uniform3fv(U.P, d.p); gl.uniformMatrix3fv(U.M, false, mat(d.q).flat()); gl.uniformMatrix3fv(U.R, false, I3); gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0); });
         gl.enable(gl.DEPTH_TEST);
       }
       for (const pass of [0, 1]) pose.forEach((d, j) => {
         const g = vals[j].i % 2, odd = !lit(j), F = odd ? fade : 1; if (F <= 0) return;
         gl.uniform1f(U.S, pass ? 0 : 1); gl.uniform1f(U.F, F); gl.uniform3fv(U.P, d.p); gl.uniformMatrix3fv(U.M, false, mat(d.q).flat()); gl.uniformMatrix3fv(U.R, false, R[j]);
-        gl.uniform3fv(U.C, body[g]); gl.uniform3fv(U.K, ink[g]); gl.uniform1f(U.G, odd ? 0 : glow * (1 + hit * .9));
+        gl.uniform3fv(U.C, body[g]); gl.uniform3fv(U.K, ink[g]); gl.uniform1f(U.G, odd || after <= 0 ? 0 : lamp(j));
         gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0);
       });
-      if (after > tell && !told) { told = true; done(); }
-      if (after > (plain ? 1.2 : any ? 1.9 : .8)) canvas.classList.remove('on');
-      if (after < 2.5) requestAnimationFrame(tick); else try { canvas.hidePopover?.(); } catch {}
+      if (after > over && !told) { told = true; done(); }
+      if (after > over + .5) stage.classList.remove('on');
+      if (after < over + 1.1) requestAnimationFrame(tick); else { marks.forEach(m => m.e.remove()); try { stage.hidePopover?.(); } catch {} }
     })(t0);
   });
 }

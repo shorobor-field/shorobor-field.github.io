@@ -28,20 +28,21 @@ function clack(t, power, dieOnDie) {
   tone(t, r(1250, 1900) * k, .03 + v * .02, .16 * v, 'triangle');
   if (!dieOnDie) { tone(t, r(150, 210), .07 + v * .05, .42 * v, 'sine', 90); hiss(t, 420, .9, .05, .22 * v); }
 }
-// called when a throw starts. knocks land exactly when the dice do, then each even counts itself in, one rising note at a time.
-export function dice({ hits, land, evens, speed }) {
-  if (!ready()) return; const t0 = ctx.currentTime + .02, scale = [0, 2, 4, 7, 9, 12, 14, 16];
+// called when a throw starts. knocks land exactly when the dice do. then the count: one low, heavy knock per even, each a touch heavier.
+export function dice({ hits, land, beats, speed }) {
+  if (!ready()) return; const t0 = ctx.currentTime + .02;
   for (const h of hits) clack(t0 + h.t / speed, h.v, h.d);
-  let t = t0 + (land + .3) / speed;
-  evens.forEach((n, g) => { for (let i = 0; i < n; i++, t += .085) { const f = (g ? 330 : 440) * 2 ** (scale[Math.min(i, 7)] / 12); tone(t, f, .34, .13); tone(t, f * 2.76, .09, .035); } t += .16; });
+  for (const b of beats) { const t = t0 + (land + b.t) / speed, w = b.n ? Math.min(1, .62 + b.n * .08) : .22;
+    tone(t, 128, .2, .62 * w, 'sine', 58); tone(t, 236, .06, .2 * w, 'triangle', 150); hiss(t, 620, .8, .045, .34 * w); if (b.n) hiss(t, 2300, 1.4, .014, .22 * w); }
 }
+const thud = (t, v, f = 150) => { tone(t, f, .11, .4 * v, 'sine', f * .55); hiss(t, 700, .9, .03, .2 * v); };
 const ui = {
-  tick: t => { hiss(t, 3200, 2, .012, .05); },
-  out: t => { tone(t, 420, .09, .09, 'sine', 640); },
-  in: t => { tone(t, 620, .11, .07); tone(t + .07, 830, .13, .055); },
-  scene: t => { tone(t, 98, 1.6, .2); tone(t, 147, 1.4, .09); tone(t + .05, 294, 1.1, .03); },
-  call: t => { hiss(t, 900, 3, .05, .2); tone(t, 220, .14, .2); hiss(t + .16, 900, 3, .05, .2); tone(t + .16, 220, .2, .2); },
-  turn: t => { [523, 659, 988].forEach((f, i) => tone(t + i * .09, f, .3, .09)); },
-  no: t => { tone(t, 180, .14, .16, 'triangle', 120); },
+  tick: t => hiss(t, 2200, 1.6, .01, .035),
+  out: t => thud(t, .22, 190),
+  in: t => thud(t, .3, 165),
+  scene: t => { tone(t, 73, 2.2, .3); tone(t, 110, 1.8, .1); },
+  call: t => { thud(t, .8); thud(t + .2, .8); },
+  turn: t => { thud(t, .7, 175); thud(t + .13, .95, 130); },
+  no: t => thud(t, .5, 95),
 };
 export function play(k) { if (ready()) ui[k](ctx.currentTime + .005); }

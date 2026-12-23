@@ -110,7 +110,7 @@ function route() {
 addEventListener('hashchange', route);
 
 function open(code, token) {
-  const s = S = { code, token, rev: 0, msgs: new Map(), tab: 'game', typing: { game: new Map(), table: new Map() }, whisper: null, ui: {}, timers: [], more: true };
+  const s = S = { code, token, rev: 0, msgs: new Map(), tab: 'game', typing: { game: new Map(), table: new Map() }, whisper: null, opened: new Set(), ui: {}, timers: [], more: true };
   let busy = null, again = false;
   s.sync = () => { if (busy) { again = true; return busy; } return busy = (async () => { try { do { again = false; await pull(); } while (again && S === s); } finally { busy = null; } })(); };
   async function pull() {
@@ -123,8 +123,8 @@ function open(code, token) {
     if (first) buildRoom();
     if (rolls.length && document.visibilityState === 'visible' && !calm.matches) {
       const z = rolls[rolls.length - 1]; s.rolling = z.kind === 'clash' ? `${z.data.a.name} and ${z.data.d.name} are rolling` : z.speaker + ' is rolling'; drawTyping();
-      await throwDice($('#dice'), rolls.flatMap(m => m.kind === 'clash' ? [m.data.a, m.data.d] : [m.data]).slice(-2).map(d => ({ rolls: d.rolls, seed: d.seed })), { sound: Sound.dice });
-      s.rolling = null; if (S !== s) return; lamp(rolls[rolls.length - 1]);
+      await throwDice($('#dice'), rolls.flatMap(m => m.kind === 'clash' ? [m.data.a, m.data.d] : [{ ...m.data, name: m.speaker }]).slice(-2).map((d, i, a) => ({ rolls: d.rolls, seed: d.seed, name: a.length > 1 ? d.name : '', color: hue(d.name) })), { sound: Sound.dice });
+      s.rolling = null; if (S !== s) return;
     }
     s.rev = r.rev; s.fresh = new Set(first ? [] : r.messages.filter(m => m.id > top).map(m => m.id));
     for (const m of r.messages) m.deleted ? s.msgs.delete(m.id) : s.msgs.set(m.id, m);
@@ -159,13 +159,6 @@ function hear(news, was) {
   const up = myMove()?.id; if (up && up !== was) return Sound.play('turn');
   const k = new Set(news.map(m => m.kind)); if (k.has('scene')) Sound.play('scene'); else if (k.has('call')) Sound.play('call'); else if (['say', 'do', 'narrate', 'attack'].some(x => k.has(x))) Sound.play('in');
 }
-// the light over the table: your accent normally, green or red for a moment after a roll, and whoever's turn it is in a fight
-let lampT;
-function lamp(roll) {
-  const r = S?.ui.room; if (!r) return; const f = S.room.fight, set = (c, on) => { r.style.setProperty('--lamp', c); r.style.setProperty('--lit', on); };
-  if (roll?.kind === 'roll' && roll.data.success != null) { set(roll.data.success ? 'var(--ok)' : 'var(--bad)', .34); clearTimeout(lampT); lampT = setTimeout(() => { lampT = 0; lamp(); }, 2600); return; }
-  if (lampT) return; const up = f && mover(); set(up ? hue(f.fighters.find(x => x.char === up).name) : 'var(--accent)', up ? .26 : .2);
-}
 const notify = id => { if (id) fetch(`${API}/functions/v1/push`, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ token: S.token, id }) }).catch(() => {}); };
 
 // ---------- the room ----------
@@ -178,7 +171,7 @@ const wide = () => wideNow();
 function buildRoom() {
   const u = S.ui; u.name = h('b'); u.scene = h('span'); u.tabs = {}; u.panes = {};
   const tab = (k, t) => u.tabs[k] = h('button', { role: 'tab', onclick: () => { S.tab = k; drawTabs(); markRead(); bottom(k); } }, t);
-  app.replaceChildren(u.room = h('div.room', null,
+  app.replaceChildren(h('div.room', null,
     h('header.top', null, h('div.t', null, u.name, u.scene), h('button.ic', { onclick: () => sheet(), 'aria-label': 'character sheets', title: 'sheets' }, icon(I.sheet)), h('button.ic', { onclick: menu, 'aria-label': 'menu', title: 'menu' }, icon(I.more))),
     h('div.tabs', { role: 'tablist' }, tab('game', 'in-game'), tab('table', 'table talk')),
     h('div.panes', null, pane('game'), pane('table'))));
@@ -213,11 +206,23 @@ function draw(first) {
     if (S.more) out.push(h('button.btn.ghost', { onclick: go(older) }, 'earlier'));
     for (const m of list) { if (k === 'table' && (!prev || day(prev.created_at) !== day(m.created_at))) { out.push(h('div.day', null, day(m.created_at))); prev = null; } out.push(msg(m, prev, k)); prev = m; }
     if (!list.length) out.push(empty(k));
-    const top = p.scroll.scrollTop; p.log.replaceChildren(...out); if (stick) bottom(k); else p.scroll.scrollTop = top;
+    const top = p.scroll.scrollTop, was = k === 'game' && !first && !calm.matches ? new Map([...p.log.querySelectorAll('[data-big]')].map(e => [e.dataset.big, e])) : new Map();
+    const before = new Map([...was].map(([i, e]) => [i, e.offsetHeight]));
+    p.log.replaceChildren(...out); for (const [i, e] of was) shrink(p.log.querySelector(`[data-past="${i}"]`), e, before.get(i)); if (stick) bottom(k); else p.scroll.scrollTop = top;
   }
-  lamp(); drawSpeaker(); drawWhisper(); drawFight(); drawTabs(); drawTyping(); markRead();
+  drawSpeaker(); drawWhisper(); drawFight(); drawTabs(); drawTyping(); markRead();
   if (S.sheetOpen) S.sheetOpen();
 }
+// a result that just stopped being the latest thing folds down into its one line version
+function shrink(el, old, from) {
+  if (!el) return; const to = el.offsetHeight, o = { duration: 520, easing: 'cubic-bezier(.3,0,.1,1)' }; if (Math.abs(from - to) < 4) return;
+  const g = old.cloneNode(true); g.classList.add('ghost-card'); g.classList.remove('new', 'bloom', 'blot', 'mine'); g.removeAttribute('data-big'); el.append(g); el.style.overflow = 'hidden';
+  for (const c of el.children) if (c !== g) c.animate([{ opacity: 0 }, { opacity: 0, offset: .45 }, { opacity: 1 }], o);
+  g.animate([{ opacity: 1 }, { opacity: 0, offset: .6 }, { opacity: 0 }], o);
+  el.animate([{ height: from + 'px' }, { height: to + 'px' }], o).onfinish = () => { g.remove(); el.style.overflow = ''; };
+}
+const latest = m => { let last = 0; for (const x of S.msgs.values()) if (x.channel === 'game' && x.id > last) last = x.id; return m.id === last; };
+const flip = m => () => { if (Date.now() - heldAt < 700) return; S.opened.has(m.id) ? S.opened.delete(m.id) : S.opened.add(m.id); S.fresh = new Set(); draw(); };
 function prefix(p, name, says) {
   p.pre.hidden = !name; p.pre.replaceChildren(...(name ? [h('span', { style: `color:${hue(name)}` }, name), says ? ' says' : ''] : [])); p.ta.style.textIndent = name ? p.pre.offsetWidth + 6 + 'px' : '';
 }
@@ -271,16 +276,20 @@ function msg(m, prev, k) {
   if (m.kind === 'do') return h('div.m.do' + isNew + cls, tap, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), m.edited && h('small', null, 'edited'), dots);
   if (m.kind === 'attack') return h('div.m.do' + isNew + cls, tap, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), h('div.used', null, 'against ' + d.target + ' with ' + d.aspect, pips(d.dice, d.dice)), dots);
   const pairs = x => [x.good.length > 0 && h('div.good', null, `${x.name ? x.name + ', ' : ''}pair of ${x.good.join('s, ')}s: something good happens`), x.bad.length > 0 && h('div.badt', null, `${x.name ? x.name + ', ' : ''}pair of ${x.bad.join('s, ')}s: something bad happens`)];
-  if (m.kind === 'clash') return h('div.m.do' + isNew + cls, tap, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), h('div.used', null, 'with ' + d.d.aspect),
+  const pairLine = x => [...x.good.map(v => `${x.name ? x.name + '\'s ' : ''}pair of ${v}s, something good`), ...x.bad.map(v => `${x.name ? x.name + '\'s ' : ''}pair of ${v}s, something bad`)];
+  const big = latest(m) || S.opened.has(m.id), mark = big ? { 'data-big': m.id } : { 'data-past': m.id }, fold = !latest(m) && S.opened.has(m.id) ? { ...tap, ...mark, onclick: flip(m) } : { ...tap, ...mark };
+  if (m.kind === 'clash' && !big) return h('div.m.do' + isNew + cls, fold, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), h('button.line', { 'aria-expanded': 'false', onclick: flip(m) }, [`${plural(d.a.evens, 'even')} to ${d.d.evens}`, ...d.lines, ...pairLine(d.a), ...pairLine(d.d)].join('. ') + '.'), dots);
+  if (m.kind === 'clash') return h('div.m.do' + isNew + cls, fold, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), h('div.used', null, 'with ' + d.d.aspect),
     h('div.card.clash', null, h('div.vs', null, [[d.a, d.d], [d.d, d.a]].map(([x, y]) => h('div' + (x.evens < y.evens ? '.lost' : ''), null, h('b', { style: `color:${hue(x.name)}` }, x.name), h('span.asp', null, x.aspect), h('strong', null, x.evens), h('span.n', null, x.evens === 1 ? 'even' : 'evens'), h('div.dice', null, x.rolls.map(die))))),
       h('div.end', null, d.lines.map(l => h('div', null, l))), [d.a, d.d].flatMap(pairs)), dots);
-  if (m.kind === 'call') return h('div.m.card.call' + isNew + cls, tap, h('div', null, h('div.big', null, m.body || 'roll for it'), h('div.mut', null, `${LEVELS[d.difficulty]}, needs ${plural(d.difficulty, 'even')}`, d.names ? `, for ${d.names.join(', ')}` : '')), callPart(m), dots);
+  if (m.kind === 'call' && !callOpen(m)) return h('div.m.past' + isNew + cls, { ...tap, 'data-past': m.id }, h('span.line', null, `roll called${m.body ? ': ' + m.body : ''}. ${LEVELS[d.difficulty]}, needs ${plural(d.difficulty, 'even')}${d.names ? ', for ' + d.names.join(', ') : ''}.`), dots);
+  if (m.kind === 'call') return h('div.m.card.call' + isNew + cls, { ...tap, 'data-big': m.id }, h('div', null, h('div.big', null, m.body || 'roll for it'), h('div.mut', null, `${LEVELS[d.difficulty]}, needs ${plural(d.difficulty, 'even')}`, d.names ? `, for ${d.names.join(', ')}` : '')), callPart(m), dots);
+  if (m.kind === 'roll' && !big) return h('div.m.past' + isNew + cls, fold, h('button.line', { 'aria-expanded': 'false', onclick: flip(m) }, h('b', { style: `color:${hue(m.speaker)}` }, m.speaker), ` rolls ${d.aspect || plural(d.rolls.length, 'die').replace('dies', 'dice')}: ` + [plural(d.evens, 'even') + (d.success == null ? '' : d.success ? ', success' : ', failure'), ...pairLine({ good: d.good, bad: d.bad })].join('. ') + '.'), dots);
   if (m.kind === 'roll') {
     const fx = isNew ? (d.good.length ? '.bloom' : d.bad.length ? '.blot' : '.new') : '', need = d.difficulty;
-    return h('div.m.card.roll' + fx + cls, tap,
+    return h('div.m.card.roll' + fx + cls, fold,
       h('div.hd', null, h('b', { style: `color:${hue(m.speaker)}` }, m.speaker), h('span.asp', null, d.aspect || plural(d.rolls.length, 'die').replace('dies', 'dice'))),
-      h('div.res', null, h('span.big' + (d.success == null ? '' : d.success ? '.good' : '.badt'), null, d.success == null ? plural(d.evens, 'even') : d.success ? 'success' : 'failure'),
-        need && h('span.meter', { role: 'img', 'aria-label': `${d.evens} of ${need} evens` }, Array.from({ length: Math.max(need, d.evens) }, (_, i) => h('i' + (i < d.evens ? '.f' : '') + (i >= need ? '.x' : ''))))),
+      h('div.res', null, h('span.big' + (d.success == null ? '' : d.success ? '.good' : '.badt'), null, d.success == null ? plural(d.evens, 'even') : d.success ? 'success' : 'failure')),
       need && h('div.mut', null, `${plural(d.evens, 'even')}, ${LEVELS[need]} needs ${need}`),
       h('div.dice', null, d.rolls.map(die)), pairs({ good: d.good, bad: d.bad }), dots);
   }
@@ -289,6 +298,8 @@ function msg(m, prev, k) {
   return h('div.m.say' + (cont ? '' : '.first') + isNew + cls + (d.to ? '.wh' : ''), tap, time, !cont && h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker, quiet && h('small', null, quiet)), h('span.b', null, rich(m.body)), m.edited && h('small', null, 'edited'), dots);
 }
 const answered = (m, c) => [...S.msgs.values()].some(x => x.kind === 'roll' && x.data.call === m.id && x.data.char === c.id);
+// a call stays big while somebody can still answer it
+const callOpen = m => m.data.for ? S.chars.some(c => m.data.for.includes(c.id) && !answered(m, c)) || (S.me.gm ? false : latest(m)) : latest(m) || ![...S.msgs.values()].some(x => x.id > m.id && (['scene', 'call'].includes(x.kind) || x.data.event === 'start'));
 function callPart(m) { // the only way to roll outside a fight. named calls are for those people, open ones are for anyone who wants it
   const f = m.data.for; if (!f && [...S.msgs.values()].some(x => x.id > m.id && (['scene', 'call'].includes(x.kind) || x.data.event === 'start'))) return null; // the moment has passed
   const all = S.chars.filter(c => f?.includes(c.id) && !answered(m, c));
@@ -303,9 +314,9 @@ function hold(m) {
   return { onpointerdown: e => { if (e.pointerType === 'mouse' || e.target.closest('button')) return; el = e.currentTarget; x = e.clientX; y = e.clientY; const n = el; el.classList.add('held'); t = setTimeout(() => { stop(); msgMenu(m, n); }, 430); },
     onpointermove: e => { if (Math.hypot(e.clientX - x, e.clientY - y) > 9) stop(); }, onpointerup: stop, onpointercancel: stop, oncontextmenu: e => { e.preventDefault(); stop(); msgMenu(m, e.currentTarget); } };
 }
-let shut = null;
+let shut = null, heldAt = 0;
 function msgMenu(m, near) {
-  shut?.(); const own = m.member_id === S.me.id && ['say', 'do', 'narrate', 'scene', 'attack', 'clash'].includes(m.kind), r = near.getBoundingClientRect();
+  heldAt = Date.now(); shut?.(); const own = m.member_id === S.me.id && ['say', 'do', 'narrate', 'scene', 'attack', 'clash'].includes(m.kind), r = near.getBoundingClientRect();
   const del = h('button.badt', { onclick: go(async () => { if (!del.sure) { del.sure = true; del.textContent = 'sure?'; return; } shut(); await act('delete_message', { p_id: m.id }); S.sync(); }) }, 'delete');
   const e = h('div.menu', { role: 'menu' }, m.body && h('button', { onclick: () => { shut(); copy(m.body); } }, 'copy'), own && h('button', { onclick: () => { shut(); startEdit(m); } }, 'edit'), del);
   document.body.append(e); const b = e.getBoundingClientRect(); e.style.left = Math.max(8, Math.min(innerWidth - b.width - 8, r.left)) + 'px'; e.style.top = (r.top - b.height - 6 > 60 ? r.top - b.height - 6 : Math.min(innerHeight - b.height - 8, r.bottom + 6)) + 'px';
@@ -480,7 +491,8 @@ function roomBox() {
     h('section.danger', null, h('h3', null, 'delete this game'), h('p.mut.sm', null, 'removes every message, character and player, for everyone. there\'s no undo.'), h('div', null, twice('', 'delete game', async () => { const c = S.code; await act('delete_room'); kept = true; close(); games.put(c, null); store.set('t:' + c, null); store.set('last', null); history.replaceState(null, '', location.pathname + location.search); route(); toast('deleted'); })))], () => { if (!kept && S) Look.apply(S.room.look); });
 }
 // ---------- boot ----------
-const vv = window.visualViewport; if (vv && ios) { const f = () => { document.documentElement.style.setProperty('--vh', vv.height + 'px'); scrollTo(0, 0); }; vv.addEventListener('resize', f); f(); }
+// iphone: only take over the height while the keyboard is up. the rest of the time the page fills the screen by itself.
+const vv = window.visualViewport; if (vv && ios) { const f = () => { const up = window.innerHeight - vv.height > 120, r = document.documentElement; r.classList.toggle('kb', up); up ? r.style.setProperty('--vh', vv.height + 'px') : r.style.removeProperty('--vh'); scrollTo(0, 0); }; vv.addEventListener('resize', f); addEventListener('orientationchange', f); f(); }
 addEventListener('resize', () => S?.me && (drawTabs(), markRead()));
 try { navigator.serviceWorker?.register('sw.js').catch(() => {}); } catch {}
 route();
