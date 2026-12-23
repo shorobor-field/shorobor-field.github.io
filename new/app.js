@@ -124,7 +124,7 @@ function open(code, token) {
     if (first && r.messages.length < 150) s.more = false;
     Object.assign(s, { me: r.me, room: r.room, members: r.members, chars: r.characters });
     const lk = JSON.stringify(r.room.look); if (lk !== s.lk) { s.lk = lk; Look.apply(r.room.look); }
-    if (first) { s.speak = store.get('speak:' + code); s.mode = store.get('mode:' + code) === 'do' ? 'do' : 'say'; socket(); }
+    if (first) { s.speak = store.get('speak:' + code); s.mode = store.get('mode:' + code); if (!['say', 'do', ...(r.me.gm ? ['narrate'] : [])].includes(s.mode)) s.mode = r.me.gm ? 'narrate' : 'say'; socket(); }
     draw(first); npcAuto();
   }
   function socket() {
@@ -148,7 +148,8 @@ const notify = id => { if (id) fetch(`${API}/functions/v1/push`, { method: 'POST
 
 // ---------- the room ----------
 const mine = () => S.chars.filter(c => S.me.gm || c.owner === S.me.id);
-const speaker = () => S.speak === 'narrator' ? null : mine().find(c => c.id === S.speak) || (S.me.gm ? null : mine()[0]) || null;
+// null means the gm is narrating
+const speaker = () => S.me.gm && S.mode === 'narrate' ? null : mine().find(c => c.id === S.speak) || (S.me.gm ? null : mine()[0]) || null;
 const wideNow = () => innerWidth >= 900;
 const wide = () => wideNow();
 
@@ -172,7 +173,7 @@ function pane(k) {
   // the name sits inside the box but isn't part of the text, so it can't be deleted. the first line is indented to clear it.
   new ResizeObserver(() => { p.ta.style.textIndent = p.pre.hidden ? '' : p.pre.offsetWidth + 6 + 'px'; }).observe(p.pre);
   p.root = h(`section.pane.${k}`, { 'aria-label': game ? 'in-game' : 'table talk' }, h('div.phead', null, game ? 'in-game' : 'table talk'), p.scroll, p.typing, game && p.fight,
-    h('div.comp', null, h('div.box', null, p.edit, p.move, h('div.field', null, p.pre, p.ta), p.with, h('div.row', null, p.mode, p.as, p.roll = game && h('button.chip', { onclick: rollBox, hidden: true }, 'roll'), p.gm = game && h('button.chip', { onclick: gmBox, hidden: true }, 'gm'), h('span.grow'), p.send))));
+    h('div.comp', null, h('div.box', null, p.edit, p.move, h('div.field', null, p.pre, p.ta), p.with, h('div.row', null, p.mode, p.as, p.gm = game && h('button.chip', { onclick: gmBox, hidden: true }, 'gm'), h('span.grow'), p.send))));
   p.pin = true; p.scroll.addEventListener('scroll', () => { if (p.scroll.clientHeight === p.tall) p.pin = near(p); p.tall = p.scroll.clientHeight; }, { passive: true });
   new ResizeObserver(() => { p.tall = p.scroll.clientHeight; if (p.pin) p.scroll.scrollTop = p.scroll.scrollHeight; }).observe(p.scroll);
   return S.ui.panes[k] = p, p.root;
@@ -209,10 +210,17 @@ function fighting() { // the chatbox turns into the attack or defend box when it
 }
 function drawSpeaker() {
   const p = S.ui.panes.game, m = fighting(), on = m?.on, c = on ? m.c : speaker(), gm = S.me.gm;
-  p.gm.hidden = p.roll.hidden = !gm; p.mode.hidden = !c && !m; p.as.hidden = on || (!gm && !!c);
-  p.as.replaceChildren(h('span', null, c ? 'as ' + c.name : gm ? 'as narrator' : 'make a character'));
-  const set = v => () => { if (v === 'move') S.pick.on = true; else { if (m) S.pick.on = false; if (!m && S.mode === v) v = v === 'do' ? 'say' : 'do'; S.mode = v; store.set('mode:' + S.code, v); } drawSpeaker(); };
-  p.mode.replaceChildren(...(speaker() || !m ? ['say', 'do'].map(v => h('button' + (!on && S.mode === v ? '.on' : ''), { 'aria-pressed': String(!on && S.mode === v), onclick: set(v) }, v)) : [h('button' + (on ? '' : '.on'), { 'aria-pressed': String(!on), onclick: () => { S.pick.on = false; drawSpeaker(); } }, 'narrate')]), m ? h('button.atk' + (on ? '.on' : ''), { 'aria-pressed': String(!!on), onclick: set('move') }, m.defend ? 'defend' : 'attack') : '');
+  p.gm.hidden = !gm; p.mode.hidden = !gm && !c && !m; p.as.hidden = on || (gm ? !c : !!c);
+  p.as.replaceChildren(h('span', null, c ? 'as ' + c.name : 'make a character'));
+  const now = on ? 'move' : c ? S.mode : 'narrate', mode = v => { S.mode = v; store.set('mode:' + S.code, v); };
+  const set = v => () => {
+    if (v === 'move') S.pick.on = true;
+    else if (gm && v !== 'narrate' && !mine().some(x => x.id === S.speak)) return mine().length ? pickSpeaker(v) : create(true); // nobody picked to speak as yet
+    else { if (m) S.pick.on = false; mode(!gm && !m && now === v ? (v === 'do' ? 'say' : 'do') : v); }
+    drawSpeaker();
+  };
+  const seg = (v, t, cls = '') => h('button' + cls + (now === v ? '.on' : ''), { 'aria-pressed': String(now === v), onclick: set(v) }, t);
+  p.mode.replaceChildren(...(gm ? ['narrate', 'say', 'do'] : ['say', 'do']).map(v => seg(v, v)), m ? seg('move', m.defend ? 'defend' : 'attack', '.atk') : '');
   p.ta.disabled = !gm && !c;
   if (!p.editing) { prefix(p, c?.name, !on && S.mode === 'say'); p.send.textContent = on ? (m.defend ? 'defend' : 'attack') : 'send'; }
   p.ta.placeholder = on ? (m.defend ? 'does what about it?' : 'does what?') : c ? (S.mode === 'do' ? 'does what?' : '') : gm ? 'what happens?' : 'you need a character first';
@@ -330,12 +338,10 @@ function box(title, build, onclose) {
 // destructive buttons ask for a second tap instead of a browser popup
 const twice = (cls, label, f) => { let armed = 0; const b = h('button.btn.bad' + cls, { onclick: e => { if (Date.now() - armed > 3500) { armed = Date.now(); b.textContent = 'tap again to ' + label; setTimeout(() => b.textContent = label, 3500); return; } armed = 0; return run(e); } }, label), run = go(f); return b; };
 const toggle = (t, on, f) => h('button.tg', { role: 'switch', 'aria-checked': String(!!on), onclick: go(f) }, t, h('i'));
-function pickSpeaker() {
-  box('speak as', ({ close }) => {
-    const set = v => { S.speak = v; store.set('speak:' + S.code, v); close(); S.fresh = new Set(); draw(); S.ui.panes.game.ta.focus(); }, cur = speaker()?.id || 'narrator';
-    return [h('div.list', null, mine().map(c => h('button' + (cur === c.id ? '.on' : ''), { onclick: () => set(c.id) }, c.name, c.npc && h('span.mut.sm', null, 'npc'))), h('button' + (cur === 'narrator' ? '.on' : ''), { onclick: () => set('narrator') }, 'narrator')),
-      h('button.btn', { onclick: () => { close(); create(); } }, S.me.gm ? 'new character or npc' : 'new character')];
-  });
+function pickSpeaker(mode) { // gm only
+  box('speak as', ({ close }) => [
+    h('div.list', null, mine().map(c => h('button' + (S.speak === c.id ? '.on' : ''), { onclick: () => { S.speak = c.id; store.set('speak:' + S.code, c.id); if (typeof mode === 'string') { S.mode = mode; store.set('mode:' + S.code, mode); if (S.pick) S.pick.on = false; } close(); drawSpeaker(); S.ui.panes.game.ta.focus(); } }, c.name, c.npc && h('span.mut.sm', null, 'npc')))),
+    h('button.btn', { onclick: () => { close(); create(true); } }, 'new npc')]);
 }
 function pickWhisper() {
   box('talk to', ({ close }) => { const set = v => { S.whisper = v; close(); drawWhisper(); S.ui.panes.table.ta.focus(); };
@@ -360,7 +366,7 @@ function rollBox() { // gm only
 const sceneBox = () => box('new scene', ({ close }) => { const t = h('input.in', { maxLength: 120, placeholder: 'the ferry terminal, after midnight', 'aria-label': 'scene' }); return h('form.col', { onsubmit: go(async e => { e.preventDefault(); notify(await act('say', { p_channel: 'game', p_kind: 'scene', p_body: t.value })); close(); S.sync(); }) }, t, h('button.btn.pri', { type: 'submit' }, 'set the scene')); });
 function gmBox() {
   box('gm', ({ close }) => h('div.list', null,
-    h('button', { onclick: () => { close(); sceneBox(); } }, 'new scene'), h('button', { onclick: () => { close(); callBox(); } }, 'call for a roll'),
+    h('button', { onclick: () => { close(); sceneBox(); } }, 'new scene'), h('button', { onclick: () => { close(); callBox(); } }, 'call for a roll'), h('button', { onclick: () => { close(); rollBox(); } }, 'roll dice yourself'),
     S.room.fight ? h('button', { onclick: go(async () => { await act('fight_end'); close(); S.sync(); }) }, 'end the fight') : h('button', { onclick: () => { close(); fightBox(); } }, 'start a fight'),
     h('button', { onclick: () => { close(); create(true); } }, 'new npc'),
     S.room.debug && h('button', { onclick: go(async () => { close(); if (S.room.fight) { S.dbg = true; drawFight(); } else await testFight(); }) }, 'debug combat')));
@@ -423,11 +429,11 @@ async function npcAuto() { // debug: npcs take their own turns
 // ---------- sheets ----------
 const adlib = (t, words) => { let i = 0; return t.split('_').flatMap((s, k, a) => k < a.length - 1 ? [s, words(i++)] : [s]); };
 function sheet(id) {
-  if (!S.chars.length) return create();
+  if (!S.chars.length) return create(S.me.gm);
   id = id || (speaker() || mine()[0] || S.chars[0]).id; let edit = null;
   const b = box('sheets', ({ draw: re }) => {
     const c = S.chars.find(x => x.id === id) || S.chars[0], own = mine().includes(c); id = c.id;
-    const tabs = h('div.who-row', null, S.chars.map(x => h('button', { 'aria-pressed': String(x === c), onclick: () => { id = x.id; edit = null; re(); } }, x.name)), h('button', { onclick: () => { b.close(); create(); } }, 'new'));
+    const tabs = h('div.who-row', null, S.chars.map(x => h('button', { 'aria-pressed': String(x === c), onclick: () => { id = x.id; edit = null; re(); } }, x.name)), h('button', { onclick: () => { b.close(); create(S.me.gm); } }, 'new'));
     const save = o => act('save_character', { p_id: c.id, p_name: c.name, p_npc: c.npc, p_template: c.template, p_aspects: c.aspects, p_notes: c.notes, ...o });
     if (edit) {
       const nm = h('input.in', { value: edit.name, maxLength: 60, 'aria-label': 'name', oninput: () => edit.name = nm.value });
@@ -456,7 +462,7 @@ function create(npc = false) {
       h('button.btn.pri.lg', { onclick: go(async () => {
         for (let i = 0; i < n; i++) if (!words[i]?.trim()) throw new Error('fill in every blank'); if (Array.from({ length: n }, (_, i) => rates[i]).some(r => !r)) throw new Error('rate every aspect');
         const id = await act('save_character', { p_id: null, p_name: name, p_npc: npc, p_template: T[t], p_aspects: words.slice(0, n).map((w, i) => ({ text: w, rating: rates[i] })), p_notes: '' });
-        if (!npc) { S.speak = id; store.set('speak:' + S.code, id); } close(); await S.sync(); sheet(id); }) }, 'done')];
+        S.speak = id; store.set('speak:' + S.code, id); /* the gm stays in whatever mode they were in */ close(); await S.sync(); sheet(id); }) }, 'done')];
   });
 }
 
