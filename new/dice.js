@@ -18,13 +18,14 @@ function upAxis(q) { // which local side points up
 }
 
 function attempt(n, seed, bx, bz) {
-  const r = rng(seed), H = 1 / 240, I = 1 / 6, frames = [], B = [];
+  const r = rng(seed), H = 1 / 240, I = 1 / 6, frames = [], B = [], hits = []; let step = 0;
+  const knock = (b, v, d) => { if (v > 1.1 && step - (b.k ?? -99) > 9) { b.k = step; hits.push({ t: step * H, v, d }); } };
   for (let i = 0; i < n; i++) B.push({
     p: [(r() * 2 - 1) * bx * .6, 1.5 + i * .5 + r(), bz - .9 - r() * .4], q: norm([r() - .5, r() - .5, r() - .5, r() - .5]),
     v: [(r() - .5) * 7, 1 + r() * 2, -8 - r() * 6], w: [-(6 + r() * 14), (r() - .5) * 14, (r() - .5) * 14] });
   let calm = 0;
   for (let s = 0; s < 1200 && calm < 40; s++) {
-    let still = true;
+    let still = true; step = s;
     for (const b of B) {
       b.v[1] -= 32 * H;
       for (let k = 0; k < 3; k++) { b.p[k] += b.v[k] * H; b.w[k] *= .9985; }
@@ -39,6 +40,7 @@ function attempt(n, seed, bx, bz) {
           const wr = cross(b.w, o), rv = [b.v[0] + wr[0], b.v[1] + wr[1], b.v[2] + wr[2]], vn = dot(rv, N);
           if (it === 0) for (let k = 0; k < 3; k++) b.p[k] += N[k] * pen * .12;
           if (vn >= 0) return;
+          if (it === 0) knock(b, -vn, false);
           const push = (D, j) => { const t = cross(o, D); for (let k = 0; k < 3; k++) { b.v[k] += D[k] * j; b.w[k] += t[k] * j / I; } };
           const rn = cross(o, N), jn = -(1 + (vn < -1.2 ? .38 : 0)) * vn / (1 + dot(rn, rn) / I);
           push(N, jn);
@@ -54,7 +56,7 @@ function attempt(n, seed, bx, bz) {
     for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
       const a = B[i], b = B[j], d = b.p.map((c, k) => c - a.p[k]), l = Math.hypot(...d) || 1e-3;
       if (l < 1.3) {
-        const N = d.map(c => c / l), vn = dot(b.v.map((c, k) => c - a.v[k]), N), j = vn < 0 ? -.7 * vn : 0, pen = (1.3 - l) * .1;
+        const N = d.map(c => c / l), vn = dot(b.v.map((c, k) => c - a.v[k]), N), j = (vn < 0 && knock(b, -vn, true), vn < 0 ? -.7 * vn : 0), pen = (1.3 - l) * .1;
         for (let k = 0; k < 3; k++) { a.v[k] -= N[k] * j; b.v[k] += N[k] * j; a.p[k] -= N[k] * pen; b.p[k] += N[k] * pen; }
       }
     }
@@ -67,7 +69,7 @@ function attempt(n, seed, bx, bz) {
     b.q = norm(qmul(norm([...c, 1 + u[1]]), b.q)); b.p[1] = .5;
   }
   frames.push(B.map(b => ({ p: [...b.p], q: [...b.q] })));
-  return { ok, frames };
+  return { ok, frames, hits };
 }
 export function simulate(n, seed, bx, bz) {
   let r; for (let i = 0; i < 25; i++) { r = attempt(n, seed + i * 7919, bx, bz); if (r.ok) break; } return r;
@@ -155,23 +157,24 @@ function view(asp) {
 let running = 0;
 // plain: just show off the dice, nothing lights up and they all fade away.
 const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-export function throwDice(canvas, groups, { speed = 1, plain = false } = {}) {
+export function throwDice(canvas, groups, { speed = 1, plain = false, sound } = {}) {
   if (!setup(canvas)) return Promise.resolve();
   const id = ++running, dpr = Math.min(devicePixelRatio || 1, 2), W = canvas.clientWidth, Hh = canvas.clientHeight;
   canvas.width = W * dpr; canvas.height = Hh * dpr; gl.viewport(0, 0, canvas.width, canvas.height);
   const asp = W / Hh, half = FOV * Math.hypot(...EYE), bx = Math.max(1.6, Math.min(6, half * asp * .9)), bz = 3.7;
   const vals = groups.flatMap((g, i) => g.rolls.map(v => ({ v, i }))).slice(0, 14);
-  const { frames } = simulate(vals.length, groups[0].seed | 0, bx, bz), last = frames[frames.length - 1];
+  const { frames, hits } = simulate(vals.length, groups[0].seed | 0, bx, bz), last = frames[frames.length - 1];
   const R = vals.map((d, i) => relabel(d.v, upAxis(last[i].q)).flat());
   const css = getComputedStyle(document.documentElement), col = k => hex(css.getPropertyValue(k));
   const body = [col('--die'), col('--die2')], ink = [col('--pip'), col('--pip2')];
   gl.uniformMatrix4fv(U.V, false, view(asp)); gl.uniform3fv(U.E, EYE);
   canvas.classList.add('on');
-  // evens snap together like magnets: work out where each one ends up, flush with its neighbours
+  sound?.({ hits, land: (frames.length - 1) / 60, evens: plain ? [] : groups.map(g => g.rolls.filter(v => v % 2 === 0).length), speed });
+  // evens snap together like magnets: work out where each one ends up, in a loose row with room between them
   const pull = {}, lit = j => !plain && vals[j].v % 2 === 0;
   if (!plain) groups.forEach((_, g) => {
     const E = vals.map((d, j) => j).filter(j => vals[j].i === g && vals[j].v % 2 === 0); if (E.length < 2) return;
-    const gap = 1.012, cols = Math.min(E.length <= 3 ? E.length : Math.ceil(Math.sqrt(E.length)), Math.max(1, Math.floor(bx * 2 / gap))), rows = Math.ceil(E.length / cols);
+    const gap = 1.3, cols = Math.min(E.length <= 3 ? E.length : Math.ceil(Math.sqrt(E.length)), Math.max(1, Math.floor(bx * 2 / gap))), rows = Math.ceil(E.length / cols);
     const mean = k => E.reduce((s, j) => s + last[j].p[k], 0) / E.length, lim = (v, m) => Math.max(-m, Math.min(m, v));
     const cx = lim(mean(0), Math.max(0, bx - cols * gap / 2)), cz = groups.length > 1 ? (g ? 1.7 : -1.7) : lim(mean(2), Math.max(0, bz - rows * gap / 2));
     E.sort((a, b) => last[a].p[2] - last[b].p[2]);

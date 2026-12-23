@@ -9,7 +9,6 @@ create table app.rooms (
   topic text not null unique default encode(extensions.gen_random_bytes(16), 'hex'),
   name text not null,
   rev bigint not null default 1,
-  debug boolean not null default true,
   scene text not null default '',
   templates jsonb not null default '["this character is a _ who''s good at _ but bad at _ and likes to _."]',
   fight jsonb,
@@ -143,20 +142,15 @@ begin
 end $$;
 
 -- evens are hits. matching pairs: even pair = something good, odd pair = something bad.
-create function app.throw(n int, diff int, force int[]) returns jsonb language plpgsql volatile set search_path = '' as $$
-declare r int[]; e int; g int[]; b int[];
+create function app.throw(n int, diff int default null) returns jsonb language plpgsql volatile set search_path = '' as $$
+declare r int[] := app.d6(n); e int; g int[]; b int[];
 begin
-  if force is not null and cardinality(force) > 0 then
-    select array_agg(greatest(1, least(6, f)) order by o) into r from unnest(force[1:n]) with ordinality u(f, o);
-    r := r || app.d6(n - cardinality(r));
-  else r := app.d6(n); end if;
   select count(*) into e from unnest(r) x where x % 2 = 0;
   select coalesce(array_agg(x order by x) filter (where x % 2 = 0), '{}'), coalesce(array_agg(x order by x) filter (where x % 2 = 1), '{}')
     into g, b from (select x from unnest(r) x group by x having count(*) > 1) q;
   return jsonb_build_object('rolls', r, 'evens', e, 'good', g, 'bad', b,
     'seed', get_byte(extensions.gen_random_bytes(1),0) * 256 + get_byte(extensions.gen_random_bytes(1),0),
-    'difficulty', diff, 'success', case when diff is null then null else e >= diff end,
-    'rigged', force is not null and cardinality(force) > 0);
+    'difficulty', diff, 'success', case when diff is null then null else e >= diff end);
 end $$;
 
 create function app.aspect(c app.characters, a text) returns jsonb language sql stable set search_path = '' as
@@ -169,9 +163,6 @@ begin
   if o.id is null then raise exception 'not your character'; end if;
   return o;
 end $$;
-
-create function app.force_ok(m app.members, f int[]) returns int[] language sql stable set search_path = '' as
-$$ select case when (select debug from app.rooms where id = m.room_id) then f end $$;
 
 -- ---------- rooms and players ----------
 create function public.create_room(p_room text, p_name text, p_look jsonb default '{}') returns jsonb
@@ -238,7 +229,7 @@ begin
     order by x.id desc limit case when p_since = 0 then 150 else 1000 end) q;
   return jsonb_build_object('rev', r.rev, 'messages', ms,
     'me', jsonb_build_object('id', m.id, 'name', m.name, 'gm', m.is_gm, 'prefs', m.prefs),
-    'room', jsonb_build_object('code', r.code, 'topic', r.topic, 'name', r.name, 'scene', r.scene, 'debug', r.debug, 'templates', r.templates, 'fight', r.fight, 'look', r.look),
+    'room', jsonb_build_object('code', r.code, 'topic', r.topic, 'name', r.name, 'scene', r.scene, 'templates', r.templates, 'fight', r.fight, 'look', r.look),
     'members', (select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'gm', is_gm) order by created_at) from app.members where room_id = r.id),
     'characters', (select coalesce(jsonb_agg(to_jsonb(c) - 'room_id' order by c.npc, c.created_at), '[]') from app.characters c
       where c.room_id = r.id and (m.is_gm or not c.npc)));
@@ -253,16 +244,24 @@ begin
       and (visible_to is null or m.id = any(visible_to)) order by id desc limit 100) q);
 end $$;
 
-create function public.update_room(p_token text, p_name text default null, p_templates jsonb default null, p_debug boolean default null, p_look jsonb default null) returns void
+create function public.update_room(p_token text, p_name text default null, p_templates jsonb default null, p_look jsonb default null) returns void
 language plpgsql security definer set search_path = '' as $$
 declare m app.members := app.me(p_token);
 begin
   if not m.is_gm then raise exception 'gm only'; end if;
   if p_templates is not null and (jsonb_typeof(p_templates) <> 'array' or length(p_templates::text) > 8000) then raise exception 'templates are too long'; end if;
-  update app.rooms set name = coalesce(nullif(app.clean(p_name, 60), ''), name),
-    templates = coalesce(p_templates, templates), debug = coalesce(p_debug, debug),
+  update app.rooms set name = coalesce(nullif(app.clean(p_name, 60), ''), name), templates = coalesce(p_templates, templates),
     look = case when p_look is null then look else app.look(p_look) end where id = m.room_id;
   perform app.bump(m.room_id);
+end $$;
+
+create function public.delete_room(p_token text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare m app.members := app.me(p_token);
+begin
+  if not m.is_gm then raise exception 'gm only'; end if;
+  perform app.bump(m.room_id);
+  delete from app.rooms where id = m.room_id;
 end $$;
 
 create function public.set_prefs(p_token text, p_game boolean, p_table boolean) returns void
@@ -274,9 +273,9 @@ begin
 end $$;
 
 -- ---------- talking ----------
-create function public.say(p_token text, p_channel text, p_kind text, p_body text, p_char uuid default null, p_to uuid default null, p_difficulty int default null)
+create function public.say(p_token text, p_channel text, p_kind text, p_body text, p_char uuid default null, p_to uuid default null, p_difficulty int default null, p_for uuid[] default null)
 returns bigint language plpgsql security definer set search_path = '' as $$
-declare m app.members := app.me(p_token); b text := app.clean(p_body, 4000); c app.characters; vis uuid[]; d jsonb := '{}'; sp text := m.name;
+declare m app.members := app.me(p_token); b text := app.clean(p_body, 4000); c app.characters; vis uuid[]; d jsonb := '{}'; sp text := m.name; ids jsonb; nms jsonb;
 begin
   if p_kind not in ('say','do','narrate','scene','call') then raise exception 'bad message'; end if;
   if p_kind in ('scene','call','narrate') and not m.is_gm then raise exception 'gm only'; end if;
@@ -284,6 +283,11 @@ begin
   if p_kind = 'call' then
     if p_difficulty is null or p_difficulty not between 1 and 6 then raise exception 'pick a difficulty'; end if;
     d := jsonb_build_object('difficulty', p_difficulty);
+    if cardinality(p_for) > 0 then
+      select jsonb_agg(id order by created_at), jsonb_agg(name order by created_at) into ids, nms from app.characters where room_id = m.room_id and id = any(p_for);
+      if ids is null then raise exception 'who?'; end if;
+      d := d || jsonb_build_object('for', ids, 'names', nms);
+    end if;
   end if;
   if p_kind = 'scene' then update app.rooms set scene = left(b, 120) where id = m.room_id; end if;
   if p_char is null and (p_kind = 'do' or (p_kind = 'say' and p_channel = 'game')) then raise exception 'you need a character for that'; end if;
@@ -353,31 +357,23 @@ begin
 end $$;
 
 -- ---------- dice ----------
--- the gm can roll whenever. a player can only answer a call, once per character, at the difficulty the gm set.
-create function public.roll(p_token text, p_char uuid default null, p_aspect text default null, p_dice int default null,
-  p_difficulty int default null, p_call bigint default null, p_force int[] default null)
-returns bigint language plpgsql security definer set search_path = '' as $$
-declare m app.members := app.me(p_token); c app.characters; a jsonb; n int := p_dice; sp text := m.name; d jsonb; dif int := p_difficulty; q app.messages;
+-- dice only roll outside a fight when the gm calls for it, once per character, at the difficulty the gm set.
+-- a call can name who it's for. if it doesn't, anyone may answer.
+create function public.roll(p_token text, p_char uuid, p_aspect text, p_call bigint) returns bigint
+language plpgsql security definer set search_path = '' as $$
+declare m app.members := app.me(p_token); c app.characters; a jsonb; q app.messages;
 begin
   perform 1 from app.rooms where id = m.room_id for update;
-  if p_call is not null then
-    select * into q from app.messages where id = p_call and room_id = m.room_id and kind = 'call' and not deleted;
-    if q.id is null then raise exception 'that call is gone'; end if;
-    if p_char is null then raise exception 'pick an aspect'; end if;
-    if exists (select 1 from app.messages where room_id = m.room_id and id > p_call and kind = 'roll' and not deleted
-      and data->>'call' = p_call::text and data->>'char' = p_char::text) then raise exception 'already rolled for that'; end if;
-    dif := (q.data->>'difficulty')::int;
-  elsif not m.is_gm then raise exception 'wait for the gm to call for a roll'; end if;
-  if p_char is not null then
-    c := app.char_for(m, p_char); a := app.aspect(c, p_aspect); sp := c.name;
-    if a is null then raise exception 'no such aspect'; end if;
-    n := (a->>'cur')::int;
-    if n < 1 then raise exception 'that aspect is spent'; end if;
-  end if;
-  if n is null or n not between 1 and 12 then raise exception 'roll 1 to 12 dice'; end if;
-  if dif is not null and dif not between 1 and 6 then raise exception 'bad difficulty'; end if;
-  d := app.throw(n, dif, app.force_ok(m, p_force)) || jsonb_build_object('aspect', a->>'text', 'char', c.id, 'call', p_call);
-  return app.post(m.room_id, 'game', 'roll', m.id, sp, '', d);
+  select * into q from app.messages where id = p_call and room_id = m.room_id and kind = 'call' and not deleted;
+  if q.id is null then raise exception 'wait for the gm to call for a roll'; end if;
+  c := app.char_for(m, p_char); a := app.aspect(c, p_aspect);
+  if q.data ? 'for' and not q.data->'for' ? c.id::text then raise exception 'that roll isn''t for %', c.name; end if;
+  if exists (select 1 from app.messages where room_id = m.room_id and id > p_call and kind = 'roll' and not deleted
+    and data->>'call' = p_call::text and data->>'char' = p_char::text) then raise exception 'already rolled for that'; end if;
+  if a is null then raise exception 'no such aspect'; end if;
+  if (a->>'cur')::int < 1 then raise exception 'that aspect is spent'; end if;
+  return app.post(m.room_id, 'game', 'roll', m.id, c.name, '',
+    app.throw((a->>'cur')::int, (q.data->>'difficulty')::int) || jsonb_build_object('aspect', a->>'text', 'char', c.id, 'call', p_call));
 end $$;
 
 create function app.set_cur(c uuid, a text, delta int) returns int language plpgsql volatile set search_path = '' as $$
@@ -426,7 +422,7 @@ end $$;
 create function app.fight_side(f jsonb, x jsonb) returns text language sql immutable set search_path = '' as $$
   select case when (select count(distinct e->>'npc') from jsonb_array_elements(f->'fighters') e) = 2 then x->>'npc' else x->>'char' end $$;
 
-create function public.fight_act(p_token text, p_char uuid, p_aspect text, p_text text, p_target uuid default null, p_force int[] default null, p_force_atk int[] default null)
+create function public.fight_act(p_token text, p_char uuid, p_aspect text, p_text text, p_target uuid default null)
 returns bigint language plpgsql security definer set search_path = '' as $$
 declare m app.members := app.me(p_token); c app.characters; o app.characters; a jsonb; oa jsonb; f jsonb; k jsonb; b text := app.clean(p_text, 4000);
   da jsonb; dd jsonb; lines text[] := '{}'; l app.characters; la jsonb; left_ int; hurt jsonb; sides int; win text; i bigint;
@@ -453,8 +449,8 @@ begin
   if k->>'target' <> c.id::text then raise exception 'not your turn'; end if;
   select * into o from app.characters where id = (k->>'char')::uuid;
   oa := app.aspect(o, k->>'aid');
-  da := app.throw(greatest(1, coalesce((oa->>'cur')::int, 1)), null, app.force_ok(m, p_force_atk)) || jsonb_build_object('name', o.name, 'aspect', k->>'aspect');
-  dd := app.throw((a->>'cur')::int, null, app.force_ok(m, p_force)) || jsonb_build_object('name', c.name, 'aspect', a->>'text');
+  da := app.throw(greatest(1, coalesce((oa->>'cur')::int, 1))) || jsonb_build_object('name', o.name, 'aspect', k->>'aspect');
+  dd := app.throw((a->>'cur')::int) || jsonb_build_object('name', c.name, 'aspect', a->>'text');
   if da->'evens' = dd->'evens' then lines := array['a tie. nobody gives ground'];
   else
     if (da->>'evens')::int > (dd->>'evens')::int then l := c; la := a; else l := o; la := oa; end if;
@@ -496,17 +492,6 @@ begin
   perform app.heal(array(select (e->>'char')::uuid from jsonb_array_elements(f->'fighters') e));
   update app.rooms set fight = null where id = m.room_id;
   perform app.post(m.room_id, 'game', 'fight', null, '', 'the fight ends', '{"event":"end"}');
-end $$;
-
-create function public.debug_wipe(p_token text) returns void
-language plpgsql security definer set search_path = '' as $$
-declare m app.members := app.me(p_token);
-begin
-  if not m.is_gm or app.force_ok(m, '{1}') is null then raise exception 'gm only, with debug on'; end if;
-  update app.messages set deleted = true, body = '', data = '{}', rev = app.bump(m.room_id) where room_id = m.room_id and not deleted;
-  update app.rooms set fight = null, scene = '' where id = m.room_id;
-  perform app.heal(array(select id from app.characters where room_id = m.room_id));
-  perform app.bump(m.room_id);
 end $$;
 
 -- ---------- notifications ----------

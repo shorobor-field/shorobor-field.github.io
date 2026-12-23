@@ -1,13 +1,18 @@
 import { throwDice } from './dice.js';
 import { API, KEY } from './config.js';
 import * as Look from './look.js';
+import * as Sound from './sound.js';
 
 const $ = s => document.querySelector(s), app = $('#app');
 const LEVELS = ['', 'easy', 'tricky', 'hard', 'heroic', 'legendary', 'impossible'];
 const HUES = ['#d8a48f', '#a9b98a', '#8fb7c9', '#c3a5cf', '#d6bd7a', '#8fc2ad'];
-const slot = new URLSearchParams(location.search).get('p') || '';
 const phone = matchMedia('(pointer:coarse)').matches, calm = matchMedia('(prefers-reduced-motion:reduce)');
-const store = { get: k => { try { return localStorage.getItem('1d1' + slot + ':' + k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem('1d1' + slot + ':' + k) : localStorage.setItem('1d1' + slot + ':' + k, v); } catch {} } };
+const store = { get: k => { try { return localStorage.getItem('1d1:' + k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem('1d1:' + k) : localStorage.setItem('1d1:' + k, v); } catch {} } };
+// games this device has been in, so the front page can list them
+const games = { all: () => { try { return JSON.parse(store.get('games')) || {}; } catch { return {}; } }, put: (code, g) => { const a = games.all(); if (g) a[code] = g; else delete a[code]; store.set('games', JSON.stringify(a)); } };
+Sound.setSound(store.get('sound') !== '0');
+for (const e of ['pointerdown', 'keydown']) addEventListener(e, Sound.unlock, true);
+addEventListener('click', e => { if (e.target.closest?.('button:not(.send)')) Sound.play('tick'); }, true);
 
 // ---------- tiny dom helper. text only ever goes in as text ----------
 function h(tag, props, ...kids) {
@@ -39,7 +44,7 @@ async function rpc(fn, args = {}) {
   return j;
 }
 const act = (fn, args) => rpc(fn, { p_token: S.token, ...args });
-const go = f => { let on = false; return async e => { e?.preventDefault?.(); if (on) return; on = true; const b = e?.currentTarget?.tagName === 'BUTTON' ? e.currentTarget : null; if (b) b.disabled = true; try { await f(e); } catch (x) { toast(x.message); } finally { on = false; if (b) b.disabled = false; } }; };
+const go = f => { let on = false; return async e => { e?.preventDefault?.(); if (on) return; on = true; const b = e?.currentTarget?.tagName === 'BUTTON' ? e.currentTarget : null; if (b) b.disabled = true; try { await f(e); } catch (x) { Sound.play('no'); toast(x.message); } finally { on = false; if (b) b.disabled = false; } }; };
 
 const clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase();
 function day(t) { const d = new Date(t), n = new Date(), k = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5); return k === 0 ? 'today' : k === 1 ? 'yesterday' : d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }).toLowerCase(); }
@@ -48,14 +53,17 @@ Look.apply({});
 // ---------- the door ----------
 let S = null;
 function enter(j) { store.set('t:' + j.code, j.token); store.set('last', j.code); if (location.hash.slice(1) === j.code) route(); else location.hash = j.code; }
+let greeted = false;
 function home() {
   Look.apply({});
-  const link = h('input.in', { placeholder: 'room link or recovery code', autocomplete: 'off', autocapitalize: 'off', 'aria-label': 'room link or recovery code' });
-  app.replaceChildren(h('main.door', null, h('div', null,
-    h('h1', null, '1d', h('i', null, '1')),
+  const link = h('input.in', { placeholder: 'invite link or recovery code', autocomplete: 'off', autocapitalize: 'off', 'aria-label': 'room link or recovery code' });
+  const list = Object.entries(games.all()).filter(([c]) => store.get('t:' + c)).sort((a, b) => b[1].at - a[1].at);
+  app.replaceChildren(h('main.door.home', null, h('div', null,
+    h('h1', null, '1d1'),
+    list.length > 0 && h('section', null, h('h2', null, 'your games'), h('div.games', null, list.map(([c, g]) => h('button', { onclick: () => location.hash = c }, h('b', null, g.name), h('span', null, g.gm ? 'you run this one' : `you're ${g.me}`))))),
     h('button.btn.pri.lg', { onclick: newGame }, 'new game'),
-    h('hr'),
-    h('form', { onsubmit: go(async e => { const v = link.value.trim().split('#').pop().toLowerCase(); if (!v) return; if (v.includes('-')) enter(await rpc('restore', { p_code: v })); else location.hash = v; }) }, link, h('button.btn.lg', { type: 'submit' }, 'open')))));
+    h('form.join', { onsubmit: go(async e => { const v = link.value.trim().split('#').pop().toLowerCase(); if (!v) return; if (v.includes('-')) enter(await rpc('restore', { p_code: v })); else location.hash = v; }) }, link, h('button.btn.lg', { type: 'submit' }, 'join')))));
+  if (!greeted && !calm.matches) { greeted = true; setTimeout(() => !S && throwDice($('#dice'), [{ rolls: [1], seed: Math.random() * 1e6 | 0 }], { plain: true }), 250); }
 }
 function newGame() {
   const look = { ...Look.DEFAULT }, room = h('input.in', { placeholder: 'name of the game', maxLength: 60, autocomplete: 'off', 'aria-label': 'name of the game', oninput: () => title.textContent = room.value || 'the first scene' }), name = h('input.in', { placeholder: 'your name', maxLength: 30, autocomplete: 'off', required: true, 'aria-label': 'your name' });
@@ -74,13 +82,13 @@ function lookPicker(l) {
       h('section', null, h('h3', null, 'background'), h('div.sw', null, Object.entries(Look.GROUNDS).map(([k, v]) => h('button', { 'aria-label': k, title: k, style: 'background:' + v[0], 'aria-pressed': String(l.bg === k), onclick: set('bg', k) })))),
       h('section', null, h('h3', null, 'accent'), h('div.sw', null, Look.ACCENTS.map((c, i) => h('button', { 'aria-label': 'accent ' + (i + 1), style: 'background:' + c, 'aria-pressed': String(l.accent === c), onclick: set('accent', c) })), h('label', { title: 'any colour', 'aria-pressed': String(custom), style: custom ? 'background:' + l.accent : '' }, custom ? '' : '+', pick))),
       h('section', null, h('h3', null, 'font'), h('div.fonts', null, Object.entries(Look.FONTS).map(([k, f]) => h('button', { style: `font-family:"${f[0]}",serif`, 'aria-pressed': String(l.font === k), onclick: set('font', k) }, k)))),
-      h('section', null, h('h3', null, 'dice, tap to roll one'), h('div.sw', null, Object.entries(Look.DICE).map(([k, d]) => h('button.die', { 'aria-label': k + ' dice', title: k, style: `background:${d[0]};--p:${d[1]}`, 'aria-pressed': String(l.dice === k), onclick: () => { set('dice', k)(); throwDice($('#dice'), [{ rolls: [1 + Math.random() * 6 | 0], seed: Math.random() * 1e6 | 0 }], { plain: true }); } })))));
+      h('section', null, h('h3', null, 'dice, tap to roll one'), h('div.sw', null, Object.entries(Look.DICE).map(([k, d]) => h('button.die', { 'aria-label': k + ' dice', title: k, style: `background:${d[0]};--p:${d[1]}`, 'aria-pressed': String(l.dice === k), onclick: () => { set('dice', k)(); throwDice($('#dice'), [{ rolls: [1 + Math.random() * 6 | 0], seed: Math.random() * 1e6 | 0 }], { plain: true, sound: Sound.dice }); } })))));
   }
   draw(); return root;
 }
 async function join(code) {
   let r; try { r = await rpc('room_peek', { p_code: code }); } catch (e) { toast(e.message); }
-  if (!r) { store.set('last', null); history.replaceState(null, '', location.pathname + location.search); home(); toast('no such room'); return; }
+  if (!r) { store.set('last', null); history.replaceState(null, '', location.pathname + location.search); home(); games.put(code, null); toast('that game doesn\'t exist anymore'); return; }
   Look.apply({});
   const name = h('input.in', { placeholder: 'your name', maxLength: 30, autocomplete: 'off', required: true, 'aria-label': 'your name' });
   const rec = h('input.in', { placeholder: 'recovery code', autocomplete: 'off', autocapitalize: 'off', 'aria-label': 'recovery code' });
@@ -102,7 +110,7 @@ function route() {
 addEventListener('hashchange', route);
 
 function open(code, token) {
-  const s = S = { code, token, rev: 0, msgs: new Map(), tab: 'game', typing: { game: new Map(), table: new Map() }, whisper: null, rig: '', ui: {}, timers: [], more: true };
+  const s = S = { code, token, rev: 0, msgs: new Map(), tab: 'game', typing: { game: new Map(), table: new Map() }, whisper: null, ui: {}, timers: [], more: true };
   let busy = null, again = false;
   s.sync = () => { if (busy) { again = true; return busy; } return busy = (async () => { try { do { again = false; await pull(); } while (again && S === s); } finally { busy = null; } })(); };
   async function pull() {
@@ -115,8 +123,8 @@ function open(code, token) {
     if (first) buildRoom();
     if (rolls.length && document.visibilityState === 'visible' && !calm.matches) {
       const z = rolls[rolls.length - 1]; s.rolling = z.kind === 'clash' ? `${z.data.a.name} and ${z.data.d.name} are rolling` : z.speaker + ' is rolling'; drawTyping();
-      await throwDice($('#dice'), rolls.flatMap(m => m.kind === 'clash' ? [m.data.a, m.data.d] : [m.data]).slice(-2).map(d => ({ rolls: d.rolls, seed: d.seed })));
-      s.rolling = null; if (S !== s) return;
+      await throwDice($('#dice'), rolls.flatMap(m => m.kind === 'clash' ? [m.data.a, m.data.d] : [m.data]).slice(-2).map(d => ({ rolls: d.rolls, seed: d.seed })), { sound: Sound.dice });
+      s.rolling = null; if (S !== s) return; lamp(rolls[rolls.length - 1]);
     }
     s.rev = r.rev; s.fresh = new Set(first ? [] : r.messages.filter(m => m.id > top).map(m => m.id));
     for (const m of r.messages) m.deleted ? s.msgs.delete(m.id) : s.msgs.set(m.id, m);
@@ -125,7 +133,9 @@ function open(code, token) {
     Object.assign(s, { me: r.me, room: r.room, members: r.members, chars: r.characters });
     const lk = JSON.stringify(r.room.look); if (lk !== s.lk) { s.lk = lk; Look.apply(r.room.look); }
     if (first) { s.speak = store.get('speak:' + code); s.mode = store.get('mode:' + code); if (!['say', 'do', ...(r.me.gm ? ['narrate'] : [])].includes(s.mode)) s.mode = r.me.gm ? 'narrate' : 'say'; socket(); }
-    draw(first); npcAuto();
+    const g = games.all()[code]; if (first || g?.name !== r.room.name) games.put(code, { name: r.room.name, me: r.me.name, gm: r.me.gm, at: Date.now() });
+    if (!first) hear(r.messages.filter(m => m.id > top && !m.deleted && m.member_id !== r.me.id), s.lastMove); s.lastMove = myMove()?.id;
+    draw(first);
   }
   function socket() {
     if (S !== s) return;
@@ -144,6 +154,18 @@ function open(code, token) {
   s.close = () => { clearInterval(iv); s.timers.forEach(clearTimeout); document.removeEventListener('visibilitychange', vis); s.ws?.close(); };
   app.replaceChildren(); s.sync();
 }
+// one sound per update, the most important one
+function hear(news, was) {
+  const up = myMove()?.id; if (up && up !== was) return Sound.play('turn');
+  const k = new Set(news.map(m => m.kind)); if (k.has('scene')) Sound.play('scene'); else if (k.has('call')) Sound.play('call'); else if (['say', 'do', 'narrate', 'attack'].some(x => k.has(x))) Sound.play('in');
+}
+// the light over the table: your accent normally, green or red for a moment after a roll, and whoever's turn it is in a fight
+let lampT;
+function lamp(roll) {
+  const r = S?.ui.room; if (!r) return; const f = S.room.fight, set = (c, on) => { r.style.setProperty('--lamp', c); r.style.setProperty('--lit', on); };
+  if (roll?.kind === 'roll' && roll.data.success != null) { set(roll.data.success ? 'var(--ok)' : 'var(--bad)', .34); clearTimeout(lampT); lampT = setTimeout(() => { lampT = 0; lamp(); }, 2600); return; }
+  if (lampT) return; const up = f && mover(); set(up ? hue(f.fighters.find(x => x.char === up).name) : 'var(--accent)', up ? .26 : .2);
+}
 const notify = id => { if (id) fetch(`${API}/functions/v1/push`, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ token: S.token, id }) }).catch(() => {}); };
 
 // ---------- the room ----------
@@ -156,7 +178,7 @@ const wide = () => wideNow();
 function buildRoom() {
   const u = S.ui; u.name = h('b'); u.scene = h('span'); u.tabs = {}; u.panes = {};
   const tab = (k, t) => u.tabs[k] = h('button', { role: 'tab', onclick: () => { S.tab = k; drawTabs(); markRead(); bottom(k); } }, t);
-  app.replaceChildren(h('div.room', null,
+  app.replaceChildren(u.room = h('div.room', null,
     h('header.top', null, h('div.t', null, u.name, u.scene), h('button.ic', { onclick: () => sheet(), 'aria-label': 'character sheets', title: 'sheets' }, icon(I.sheet)), h('button.ic', { onclick: menu, 'aria-label': 'menu', title: 'menu' }, icon(I.more))),
     h('div.tabs', { role: 'tablist' }, tab('game', 'in-game'), tab('table', 'table talk')),
     h('div.panes', null, pane('game'), pane('table'))));
@@ -193,7 +215,7 @@ function draw(first) {
     if (!list.length) out.push(empty(k));
     const top = p.scroll.scrollTop; p.log.replaceChildren(...out); if (stick) bottom(k); else p.scroll.scrollTop = top;
   }
-  drawSpeaker(); drawWhisper(); drawFight(); drawTabs(); drawTyping(); markRead();
+  lamp(); drawSpeaker(); drawWhisper(); drawFight(); drawTabs(); drawTyping(); markRead();
   if (S.sheetOpen) S.sheetOpen();
 }
 function prefix(p, name, says) {
@@ -225,7 +247,7 @@ function drawSpeaker() {
   if (!p.editing) { prefix(p, c?.name, !on && S.mode === 'say'); p.send.textContent = on ? (m.defend ? 'defend' : 'attack') : 'send'; }
   p.ta.placeholder = on ? (m.defend ? 'does what about it?' : 'does what?') : c ? (S.mode === 'do' ? 'does what?' : '') : gm ? 'what happens?' : 'you need a character first';
   p.move.replaceChildren(...(on ? [h('div.move', null, m.defend ? [h('div', null, h('b', { style: `color:${hue(m.f.atk.name)}` }, m.f.atk.name), ` is coming at ${m.c.name} with `, h('b', null, m.f.atk.aspect))]
-    : [h('div', null, h('b', null, `${m.c.name}'s turn.`), foes(m.f, m.c.id).length > 1 ? ' who do you go for?' : ` going for ${foes(m.f, m.c.id)[0].name}`), foes(m.f, m.c.id).length > 1 && h('div.pick.sm', null, foes(m.f, m.c.id).map(x => h('button', { 'aria-pressed': String(m.target === x.char), onclick: () => { S.pick.target = x.char; drawSpeaker(); } }, x.name)))].filter(Boolean))] : []));
+    : [h('div', null, foes(m.f, m.c.id).length > 1 ? 'who do you go for?' : ['going for ', h('b', null, foes(m.f, m.c.id)[0].name)]), foes(m.f, m.c.id).length > 1 && h('div.pick.sm', null, foes(m.f, m.c.id).map(x => h('button', { 'aria-pressed': String(m.target === x.char), onclick: () => { S.pick.target = x.char; drawSpeaker(); } }, x.name)))].filter(Boolean))] : []));
   p.with.replaceChildren(...(on ? [h('div.with', null, h('div.pick', { role: 'group', 'aria-label': 'using' }, m.c.aspects.map(a => h('button', { disabled: a.cur < 1, 'aria-pressed': String(m.aspect === a.id), onpointerdown: e => e.preventDefault(), onclick: () => { S.pick.aspect = a.id; drawSpeaker(); } }, a.text, pips(a.cur, a.rating)))))] : []));
 }
 function empty(k) {
@@ -248,27 +270,32 @@ function msg(m, prev, k) {
   if (m.kind === 'narrate') return h('div.m.narrate' + isNew + cls, tap, h('span.b', null, rich(m.body)), dots);
   if (m.kind === 'do') return h('div.m.do' + isNew + cls, tap, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), m.edited && h('small', null, 'edited'), dots);
   if (m.kind === 'attack') return h('div.m.do' + isNew + cls, tap, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), h('div.used', null, 'against ' + d.target + ' with ' + d.aspect, pips(d.dice, d.dice)), dots);
+  const pairs = x => [x.good.length > 0 && h('div.good', null, `${x.name ? x.name + ', ' : ''}pair of ${x.good.join('s, ')}s: something good happens`), x.bad.length > 0 && h('div.badt', null, `${x.name ? x.name + ', ' : ''}pair of ${x.bad.join('s, ')}s: something bad happens`)];
   if (m.kind === 'clash') return h('div.m.do' + isNew + cls, tap, h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker), ' ', h('span.b', null, rich(m.body)), h('div.used', null, 'with ' + d.d.aspect),
-    h('div.card', null, h('div.vs', null, [d.a, d.d].map(x => h('div', null, h('div.hd', null, h('b', { style: `color:${hue(x.name)}` }, x.name), h('span.asp', null, x.aspect), x.rigged && h('span.tag', null, 'rigged')), h('div.dice', null, x.rolls.map(die), h('span.n', null, plural(x.evens, 'even')))))),
-      h('div.verdict', null, d.lines.map(l => h('div', null, l))), [d.a, d.d].flatMap(x => [x.good.length > 0 && h('div.good', null, `${x.name}, pair of ${x.good.join('s, ')}s: something good happens`), x.bad.length > 0 && h('div.badt', null, `${x.name}, pair of ${x.bad.join('s, ')}s: something bad happens`)])), dots);
-  if (m.kind === 'call') return h('div.m.card' + isNew + cls, tap, h('div.hd', null, h('b', null, 'roll for it'), h('span.tag', null, `${LEVELS[d.difficulty]}, ${plural(d.difficulty, 'even')}`)), m.body && h('div.asp', null, m.body), callPart(m), dots);
+    h('div.card.clash', null, h('div.vs', null, [[d.a, d.d], [d.d, d.a]].map(([x, y]) => h('div' + (x.evens < y.evens ? '.lost' : ''), null, h('b', { style: `color:${hue(x.name)}` }, x.name), h('span.asp', null, x.aspect), h('strong', null, x.evens), h('span.n', null, x.evens === 1 ? 'even' : 'evens'), h('div.dice', null, x.rolls.map(die))))),
+      h('div.end', null, d.lines.map(l => h('div', null, l))), [d.a, d.d].flatMap(pairs)), dots);
+  if (m.kind === 'call') return h('div.m.card.call' + isNew + cls, tap, h('div', null, h('div.big', null, m.body || 'roll for it'), h('div.mut', null, `${LEVELS[d.difficulty]}, needs ${plural(d.difficulty, 'even')}`, d.names ? `, for ${d.names.join(', ')}` : '')), callPart(m), dots);
   if (m.kind === 'roll') {
-    const fx = isNew ? (d.good.length ? '.bloom' : d.bad.length ? '.blot' : '.new') : '';
-    return h('div.m.card' + fx + cls, tap,
-      h('div.hd', null, h('b', { style: `color:${hue(m.speaker)}` }, m.speaker), d.aspect ? h('span.asp', null, d.aspect) : h('span.mut', null, plural(d.rolls.length, 'die').replace('dies', 'dice')), d.rigged && h('span.tag', null, 'rigged')),
-      h('div.dice', null, d.rolls.map(die)),
-      h('div', null, h('span.verdict' + (d.success == null ? '' : d.success ? '.good' : '.badt'), null, d.success == null ? plural(d.evens, 'even') : d.success ? 'success' : 'failure'), d.success != null && h('span.mut', null, `  ${plural(d.evens, 'even')}, ${LEVELS[d.difficulty]} needs ${d.difficulty}`)),
-      d.good.length > 0 && h('div.good', null, `pair of ${d.good.join('s, ')}s: something good happens`), d.bad.length > 0 && h('div.badt', null, `pair of ${d.bad.join('s, ')}s: something bad happens`), dots);
+    const fx = isNew ? (d.good.length ? '.bloom' : d.bad.length ? '.blot' : '.new') : '', need = d.difficulty;
+    return h('div.m.card.roll' + fx + cls, tap,
+      h('div.hd', null, h('b', { style: `color:${hue(m.speaker)}` }, m.speaker), h('span.asp', null, d.aspect || plural(d.rolls.length, 'die').replace('dies', 'dice'))),
+      h('div.res', null, h('span.big' + (d.success == null ? '' : d.success ? '.good' : '.badt'), null, d.success == null ? plural(d.evens, 'even') : d.success ? 'success' : 'failure'),
+        need && h('span.meter', { role: 'img', 'aria-label': `${d.evens} of ${need} evens` }, Array.from({ length: Math.max(need, d.evens) }, (_, i) => h('i' + (i < d.evens ? '.f' : '') + (i >= need ? '.x' : ''))))),
+      need && h('div.mut', null, `${plural(d.evens, 'even')}, ${LEVELS[need]} needs ${need}`),
+      h('div.dice', null, d.rolls.map(die)), pairs({ good: d.good, bad: d.bad }), dots);
   }
   const cont = prev && prev.kind === 'say' && prev.speaker === m.speaker && !d.to === !prev.data.to && d.to === prev.data.to && new Date(m.created_at) - new Date(prev.created_at) < 3e5;
-  return h('div.m.say' + (cont ? '' : '.first') + isNew + cls + (d.to ? '.wh' : ''), tap, time, !cont && h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker, d.to && h('small', null, 'whispers to ' + d.to)), h('span.b', null, rich(m.body)), m.edited && h('small', null, 'edited'), dots);
+  const quiet = d.to && (m.member_id === S.me.id ? 'quietly, to ' + d.to : 'quietly, to you');
+  return h('div.m.say' + (cont ? '' : '.first') + isNew + cls + (d.to ? '.wh' : ''), tap, time, !cont && h('span.who', { style: `color:${hue(m.speaker)}` }, m.speaker, quiet && h('small', null, quiet)), h('span.b', null, rich(m.body)), m.edited && h('small', null, 'edited'), dots);
 }
 const answered = (m, c) => [...S.msgs.values()].some(x => x.kind === 'roll' && x.data.call === m.id && x.data.char === c.id);
-function callPart(m) { // players answer right here. this is the only way they can roll outside a fight
-  if (S.me.gm) { const w = S.chars.filter(c => !c.npc && !answered(m, c)).map(c => c.name); return w.length ? h('div.mut.sm', null, 'waiting for ' + w.join(', ')) : null; }
-  const c = speaker(); if (!c) return h('div', null, h('button.btn', { onclick: () => create() }, 'make a character first'));
-  if (answered(m, c)) return null;
-  return h('div.pick', { role: 'group', 'aria-label': 'roll with' }, c.aspects.map(a => h('button', { disabled: a.cur < 1, onclick: go(async () => { notify(await act('roll', { p_char: c.id, p_aspect: a.id, p_call: m.id, p_force: rig() })); await S.sync(); }) }, a.text, pips(a.cur, a.rating))));
+function callPart(m) { // the only way to roll outside a fight. named calls are for those people, open ones are for anyone who wants it
+  const f = m.data.for; if (!f && [...S.msgs.values()].some(x => x.id > m.id && (['scene', 'call'].includes(x.kind) || x.data.event === 'start'))) return null; // the moment has passed
+  const all = S.chars.filter(c => f?.includes(c.id) && !answered(m, c));
+  const me = f ? all.filter(c => c.owner === S.me.id) : S.me.gm ? [] : [speaker()].filter(c => c && !answered(m, c)), wait = all.filter(c => !me.includes(c));
+  if (!f && !S.me.gm && !speaker()) return h('div', null, h('button.btn', { onclick: () => create() }, 'make a character first'));
+  return [me.map(c => h('div.ask', null, me.length > 1 && h('b', null, c.name), h('div.pick', { role: 'group', 'aria-label': 'roll with' }, c.aspects.map(a => h('button', { disabled: a.cur < 1, onclick: go(async () => { notify(await act('roll', { p_char: c.id, p_aspect: a.id, p_call: m.id })); await S.sync(); }) }, a.text, pips(a.cur, a.rating)))))),
+    wait.length > 0 && h('div.mut.sm', null, 'waiting on ' + wait.map(c => c.name).join(', '))];
 }
 // press and hold on a phone, right click or the dots on a laptop
 function hold(m) {
@@ -315,24 +342,23 @@ async function send(k) {
   const mv = k === 'game' && !/^\//.test(t) && fighting();
   if (mv?.on) {
     if (!mv.defend && !mv.target) return toast('who are you going for?'); if (!mv.aspect) return toast('pick what you\'re using');
-    q = () => act('fight_act', { p_char: mv.c.id, p_aspect: mv.aspect, p_text: t, p_target: mv.target, p_force: mv.defend ? rig() : null });
+    q = () => act('fight_act', { p_char: mv.c.id, p_aspect: mv.aspect, p_text: t, p_target: mv.target });
   }
-  const roll = !q && t.match(/^\/roll\s+(\d+)(?:d6)?(?:\s+(\d))?$/i);
-  if (q); else if (roll) q = () => doRoll({ p_dice: +roll[1], p_difficulty: roll[2] ? +roll[2] : null });
+  if (q);
   else if (/^\/scene\s/i.test(t)) q = () => act('say', { p_channel: 'game', p_kind: 'scene', p_body: t.slice(7) });
   else if (/^\/narrate\s/i.test(t)) q = () => act('say', { p_channel: 'game', p_kind: 'narrate', p_body: t.slice(9) });
   else if (k === 'table') q = () => act('say', { p_channel: k, p_kind: 'say', p_body: t, p_to: S.whisper });
   else q = () => act('say', { p_channel: k, p_kind: c ? S.mode : 'narrate', p_body: t, p_char: c?.id });
   // sends go out in order, and you can keep typing while the last one is on its way
-  p.ta.value = ''; p.send.disabled = true;
+  p.ta.value = ''; p.send.disabled = true; Sound.play('out');
   p.queue = (p.queue || Promise.resolve()).then(async () => { try { notify(await q()); S?.sync(); } catch (e) { if (!p.ta.value) { p.ta.value = raw; p.send.disabled = false; } toast(e.message); } });
   return p.queue;
 }
 
 // ---------- dialogs ----------
 function box(title, build, onclose) {
-  const d = h('dialog', { 'aria-label': title, onclick: e => { if (e.target === d) d.close(); }, onclose: () => { d.remove(); onclose?.(); } }), body = h('div.dl');
-  const close = () => d.open && d.close(), draw = () => body.replaceChildren(h('div.dh', null, h('h2', null, title), h('button.ic', { onclick: close, 'aria-label': 'close' }, icon(I.x))), ...[build({ close, draw })].flat(9).filter(Boolean));
+  const d = h('dialog', { 'aria-label': typeof title === 'function' ? 'character sheet' : title, onclick: e => { if (e.target === d) d.close(); }, onclose: () => { d.remove(); onclose?.(); } }), body = h('div.dl');
+  const close = () => d.open && d.close(), draw = () => body.replaceChildren(h('div.dh', null, h('h2', null, typeof title === 'function' ? title() : title), h('button.ic', { onclick: close, 'aria-label': 'close' }, icon(I.x))), ...[build({ close, draw })].flat(9).filter(Boolean));
   draw(); d.append(body); document.body.append(d); d.showModal(); return { close, draw };
 }
 // destructive buttons ask for a second tap instead of a browser popup
@@ -347,34 +373,20 @@ function pickWhisper() {
   box('talk to', ({ close }) => { const set = v => { S.whisper = v; close(); drawWhisper(); S.ui.panes.table.ta.focus(); };
     return h('div.list', null, h('button' + (S.whisper ? '' : '.on'), { onclick: () => set(null) }, 'everyone'), S.members.filter(m => m.id !== S.me.id).map(m => h('button' + (S.whisper === m.id ? '.on' : ''), { onclick: () => set(m.id) }, m.name, h('span.mut.sm', null, m.gm ? 'gm, whisper' : 'whisper')))); });
 }
-function drawWhisper() { const p = S.ui.panes.table, m = S.members.find(x => x.id === S.whisper); if (!m) S.whisper = null; p.as.classList.toggle('set', !!m); p.as.replaceChildren(h('span', null, m ? 'only ' + m.name : 'to everyone')); p.ta.placeholder = m ? 'whisper' : `say something, ${S.me.name}`; }
-const rig = () => { const f = S.room.debug && S.rig.match(/[1-6]/g); return f ? f.map(Number) : null; };
-async function doRoll(a) { notify(await act('roll', { p_force: rig(), ...a })); if (!wide()) { S.tab = 'game'; drawTabs(); } S.sync(); }
-function rollBox() { // gm only
-  let c = speaker() || mine().find(x => x.npc) || mine()[0] || null, a = c?.aspects.filter(x => x.cur > 0).sort((x, y) => y.cur - x.cur)[0]?.id || null, n = 2, dif = null;
-  box('roll', ({ close, draw: re }) => {
-    const as = c?.aspects.find(x => x.id === a), dice = as ? as.cur : n;
-    return [
-      mine().length > 1 && h('div.who-row', null, mine().map(x => h('button', { 'aria-pressed': String(x === c), onclick: () => { c = x; a = x.aspects.find(y => y.cur > 0)?.id; re(); } }, x.name))),
-      h('section', null, h('div.pick', null, c?.aspects.map(x => h('button', { disabled: x.cur < 1, 'aria-pressed': String(x.id === a), onclick: () => { a = x.id; re(); } }, x.text, pips(x.cur, x.rating))), h('button', { 'aria-pressed': String(!as), onclick: () => { a = null; re(); } }, 'just dice')),
-        !as && h('div.rate', null, [1, 2, 3, 4, 5, 6].map(i => h('button', { 'aria-pressed': String(i === n), onclick: () => { n = i; re(); } }, i)))),
-      h('section', null, h('h3', null, 'difficulty'), h('div.seg', null, LEVELS.map((l, i) => h('button', { 'aria-pressed': String((dif || 0) === i), onclick: () => { dif = i || null; re(); } }, l || 'none', i > 0 && h('small', null, ' ' + i)))),
-        dif > dice && h('p.sm.badt', null, `can't succeed: ${plural(dice, 'die').replace('dies', 'dice')} can't make ${dif} evens`)),
-      h('button.btn.pri.lg.wide', { onclick: go(async () => { close(); await doRoll({ p_char: as ? c.id : null, p_aspect: as ? a : null, p_dice: as ? null : n, p_difficulty: dif }); }) }, `roll ${dice === 1 ? '1 die' : dice + ' dice'}`)];
-  });
-}
+function drawWhisper() { const p = S.ui.panes.table, m = S.members.find(x => x.id === S.whisper); if (!m) S.whisper = null; p.as.classList.toggle('set', !!m); p.as.replaceChildren(h('span', null, m ? 'only ' + m.name : 'to everyone')); S.ui.panes.table.root.classList.toggle('hush', !!m); p.ta.placeholder = m ? `quietly, to ${m.name}` : `say something, ${S.me.name}`; }
 const sceneBox = () => box('new scene', ({ close }) => { const t = h('input.in', { maxLength: 120, placeholder: 'the ferry terminal, after midnight', 'aria-label': 'scene' }); return h('form.col', { onsubmit: go(async e => { e.preventDefault(); notify(await act('say', { p_channel: 'game', p_kind: 'scene', p_body: t.value })); close(); S.sync(); }) }, t, h('button.btn.pri', { type: 'submit' }, 'set the scene')); });
 function gmBox() {
   box('gm', ({ close }) => h('div.list', null,
-    h('button', { onclick: () => { close(); sceneBox(); } }, 'new scene'), h('button', { onclick: () => { close(); callBox(); } }, 'call for a roll'), h('button', { onclick: () => { close(); rollBox(); } }, 'roll dice yourself'),
+    h('button', { onclick: () => { close(); sceneBox(); } }, 'new scene'), h('button', { onclick: () => { close(); callBox(); } }, 'call for a roll'),
     S.room.fight ? h('button', { onclick: go(async () => { await act('fight_end'); close(); S.sync(); }) }, 'end the fight') : h('button', { onclick: () => { close(); fightBox(); } }, 'start a fight'),
-    h('button', { onclick: () => { close(); create(true); } }, 'new npc'),
-    S.room.debug && h('button', { onclick: go(async () => { close(); if (S.room.fight) { S.dbg = true; drawFight(); } else await testFight(); }) }, 'debug combat')));
+    h('button', { onclick: () => { close(); create(true); } }, 'new npc')));
 }
 function callBox() {
-  let dif = 2; const t = h('input.in', { maxLength: 200, placeholder: 'what for? (optional)', 'aria-label': 'what for' });
-  box('call for a roll', ({ close, draw: re }) => [h('div.seg', null, LEVELS.slice(1).map((l, i) => h('button', { 'aria-pressed': String(dif === i + 1), onclick: () => { dif = i + 1; re(); } }, l, h('small', null, ' ' + (i + 1))))), t,
-    h('button.btn.pri', { onclick: go(async () => { notify(await act('say', { p_channel: 'game', p_kind: 'call', p_body: t.value, p_difficulty: dif })); close(); S.sync(); }) }, 'ask')]);
+  let dif = 2; const who = new Set(), t = h('input.in', { maxLength: 200, placeholder: 'spot what he\'s hiding', 'aria-label': 'what for' });
+  box('call for a roll', ({ close, draw: re }) => [h('section', null, h('h3', null, 'what for?'), t),
+    h('section', null, h('h3', null, 'who?'), h('div.pick', null, h('button', { 'aria-pressed': String(!who.size), onclick: () => { who.clear(); re(); } }, 'anyone'), S.chars.map(c => h('button', { 'aria-pressed': String(who.has(c.id)), onclick: () => { who.has(c.id) ? who.delete(c.id) : who.add(c.id); re(); } }, c.name)))),
+    h('section', null, h('h3', null, 'how hard?'), h('div.seg', null, LEVELS.slice(1).map((l, i) => h('button', { 'aria-pressed': String(dif === i + 1), onclick: () => { dif = i + 1; re(); } }, l, h('small', null, ' ' + (i + 1)))))),
+    h('button.btn.pri.lg', { onclick: go(async () => { notify(await act('say', { p_channel: 'game', p_kind: 'call', p_body: t.value, p_difficulty: dif, p_for: who.size ? [...who] : null })); close(); S.sync(); }) }, 'call it')]);
 }
 function fightBox() {
   const on = new Set();
@@ -384,46 +396,13 @@ function fightBox() {
 }
 function drawFight() {
   const f = S.room.fight, p = S.ui.panes.game; if (!f) { p.fight.replaceChildren(); return; }
-  const stick = near(p), dbg = S.me.gm && S.room.debug, up = mover(), name = id => f.fighters.find(x => x.char === id)?.name, mine_ = myMove();
+  const stick = near(p), up = mover(), name = id => f.fighters.find(x => x.char === id)?.name, mine_ = myMove();
   p.fight.replaceChildren(h('div.fight', null, h('div', null,
-    h('div.row', null, h('span.grow.sm', null, f.over ? 'fight over' : [h('span.mut', null, `round ${f.round}, `), f.phase === 'defend' ? `${name(up)} has to answer ${f.atk.name}` : `${name(up)}'s turn`]),
+    h('div.fh', null, h('b', null, f.over ? 'the fight is over' : f.phase === 'defend' ? `${name(up)} has to answer` : `${name(up)}'s turn`), !f.over && h('span.mut', null, 'round ' + f.round), h('span.grow'),
       !f.over && (S.me.gm || (mine_ && f.phase === 'attack')) && h('button.chip', { onclick: go(async () => { await act('fight_skip'); S.sync(); }) }, S.me.gm ? 'skip' : 'pass'),
-      dbg && h('button.chip' + (S.dbg ? '.set' : ''), { 'aria-expanded': String(!!S.dbg), onclick: () => { S.dbg = !S.dbg; drawFight(); } }, 'debug'), S.me.gm && h('button.chip', { onclick: go(async () => { await act('fight_end'); S.sync(); }) }, f.over ? 'done' : 'end')),
-    f.fighters.map(x => { const c = S.chars.find(c => c.id === x.char); return { ...x, hurt: c ? c.aspects.filter(a => a.cur < a.rating) : x.hurt }; }).map(x => h('div.fr' + (x.out ? '.out' : '') + (x.char === up ? '.up' : ''), null, h('i.now'), h('span.n', { style: `color:${hue(x.name)}` }, x.name), h('span.hurt', null, x.hurt.length ? x.hurt.map(a => h('span', null, a.text, pips(a.cur, a.rating))) : 'unhurt'))),
-    dbg && S.dbg && fightDebug(f))));
+      S.me.gm && h('button.chip', { onclick: go(async () => { await act('fight_end'); S.sync(); }) }, f.over ? 'done' : 'end')),
+    h('div.frs', null, f.fighters.map(x => { const c = S.chars.find(c => c.id === x.char); return { ...x, hurt: c ? c.aspects.filter(a => a.cur < a.rating) : x.hurt }; }).map(x => h('div.fr' + (x.out ? '.out' : '') + (x.char === up ? '.up' : ''), { style: `--c:${hue(x.name)}` }, h('b', null, x.name), x.out ? h('span.mut', null, 'out') : x.hurt.length ? x.hurt.map(a => h('span.hurt', null, a.text, pips(a.cur, a.rating))) : h('span.mut', null, 'unhurt')))))));
   if (stick) bottom('game');
-}
-// combat debugger: play a turn with the result you want, change dice by hand, or run the whole thing
-const ODD = [1, 3, 5, 1, 3, 5], EVEN = [2, 4, 6, 2, 4, 6], ATK = ['swings wildly.', 'goes for the knees.', 'throws a chair first, then follows it.', 'feints left and comes in low.'], DEF = ['twists out of the way.', 'takes it on the shoulder and shoves back.', 'was already moving.', 'grabs whatever\'s closest and blocks.'];
-const any = a => a[Math.random() * a.length | 0];
-async function autoMove(force) { // whoever is up acts, with a canned line and a random aspect
-  const f = S.room.fight, id = mover(), c = S.chars.find(c => c.id === id), as = c.aspects.filter(a => a.cur > 0), def = f.phase === 'defend'; if (!as.length) throw new Error(c.name + ' has no dice left');
-  const fs = foes(f, id), opp = fs.filter(x => x.npc !== c.npc);
-  notify(await act('fight_act', { p_char: id, p_aspect: any(as).id, p_text: any(def ? DEF : ATK), p_target: def ? null : any(opp.length ? opp : fs).char, ...(def && force) })); await S.sync();
-}
-async function playTurn(want) {
-  if (!mover()) return; if (S.room.fight.phase === 'attack') await autoMove(); if (S.room.fight?.phase !== 'defend') return;
-  await autoMove(want && { p_force_atk: want === 'atk' ? EVEN : ODD, p_force: want === 'def' ? EVEN : ODD });
-}
-function fightDebug(f) {
-  const busy = g => go(async () => { if (S.dbgBusy) return; S.dbgBusy = true; try { await g(); } finally { S.dbgBusy = false; } }), b = (t, g) => h('button.btn', { onclick: busy(g) }, t);
-  return h('div.dbg', null,
-    !f.over && [h('div.row.wrap', null, h('span.mut', null, 'play this turn:'), b('fair', () => playTurn()), b('attacker wins', () => playTurn('atk')), b('defender wins', () => playTurn('def')), b('tie', () => playTurn('tie'))),
-      h('div.row.wrap', null, h('span.mut', null, 'one step:'), b(`${f.phase === 'defend' ? 'defend' : 'attack'} for them`, () => autoMove()))],
-    h('div.row.wrap', null, !f.over && b('play to the end', async () => { for (let i = 0; i < 80 && S?.room.fight && !S.room.fight.over; i++) await playTurn(); }),
-      b('restart', async () => { const ids = f.fighters.map(x => x.char); await act('fight_end'); await act('fight_start', { p_chars: ids }); await S.sync(); }), h('button.btn', { 'aria-pressed': String(!!S.auto), onclick: () => { S.auto = !S.auto; drawFight(); npcAuto(); } }, 'npcs act alone: ' + (S.auto ? 'on' : 'off'))),
-    f.fighters.map(x => { const c = S.chars.find(c => c.id === x.char); return h('div', null, h('div.mut', null, c.name + '\'s dice'), c.aspects.map((a, i) => { const set = d => go(async () => { await act('save_character', { p_id: c.id, p_name: c.name, p_npc: c.npc, p_template: c.template, p_notes: c.notes, p_aspects: c.aspects.map((y, j) => j === i ? { ...y, cur: y.cur + d } : y) }); await S.sync(); });
-      return h('div.ar', null, h('span', null, a.text), h('div.step', null, h('button', { 'aria-label': 'take a die', disabled: a.cur < 1, onclick: set(-1) }, '−'), h('span', null, a.cur), h('button', { 'aria-label': 'give a die', disabled: a.cur >= a.rating, onclick: set(1) }, '+'))); })); }));
-}
-async function testFight() {
-  const me = S.chars.find(c => !c.npc), foe = S.chars.find(c => c.npc && c.name === 'test goblin'), mk = (n, npc, a) => act('save_character', { p_id: null, p_name: n, p_npc: npc, p_template: '', p_notes: '', p_aspects: a.map(([text, rating]) => ({ text, rating })) });
-  const a = me ? me.id : await mk('test hero', false, [['stubborn swordsman', 4], ['running away', 3], ['card tricks', 2], ['singing', 1]]), g = foe ? foe.id : await mk('test goblin', true, [['stabbing ankles', 3], ['shrieking', 2]]);
-  if (S.room.fight) await act('fight_end'); await act('fight_start', { p_chars: [a, g] }); S.dbg = true; await S.sync();
-}
-let autoing = false;
-async function npcAuto() { // debug: npcs take their own turns
-  if (!S?.auto || autoing || S.dbgBusy || !S.me.gm) return; const x = mover() && S.room.fight.fighters.find(x => x.char === mover()); if (!x?.npc) return;
-  autoing = true; try { await new Promise(r => setTimeout(r, 900)); if (S?.auto && mover() === x.char) await autoMove(); } catch (e) { toast(e.message); } finally { autoing = false; if (S?.auto) setTimeout(npcAuto, 50); }
 }
 
 // ---------- sheets ----------
@@ -431,7 +410,7 @@ const adlib = (t, words) => { let i = 0; return t.split('_').flatMap((s, k, a) =
 function sheet(id) {
   if (!S.chars.length) return create(S.me.gm);
   id = id || (speaker() || mine()[0] || S.chars[0]).id; let edit = null;
-  const b = box('sheets', ({ draw: re }) => {
+  const b = box(() => (S.chars.find(x => x.id === id) || S.chars[0]).name, ({ draw: re }) => {
     const c = S.chars.find(x => x.id === id) || S.chars[0], own = mine().includes(c); id = c.id;
     const tabs = h('div.who-row', null, S.chars.map(x => h('button', { 'aria-pressed': String(x === c), onclick: () => { id = x.id; edit = null; re(); } }, x.name)), h('button', { onclick: () => { b.close(); create(S.me.gm); } }, 'new'));
     const save = o => act('save_character', { p_id: c.id, p_name: c.name, p_npc: c.npc, p_template: c.template, p_aspects: c.aspects, p_notes: c.notes, ...o });
@@ -443,10 +422,10 @@ function sheet(id) {
           twice('.ghost', 'delete', async () => { await act('delete_character', { p_id: c.id }); edit = null; await S.sync(); if (S.chars.length) re(); else b.close(); }))];
     }
     const notes = h('textarea.in', { value: c.notes, placeholder: own ? 'notes' : '', readOnly: !own, 'aria-label': 'notes', maxLength: 8000, onchange: go(async () => { await save({ p_notes: notes.value }); S.sync(); }) });
-    return [tabs, h('div', null, h('h2', null, c.name), h('p.mut.sm', null, c.npc ? 'npc, only you can see this' : 'played by ' + (S.members.find(m => m.id === c.owner)?.name || '?'))),
+    return [h('p.sub', null, c.npc ? 'npc, only you can see this' : 'played by ' + (S.members.find(m => m.id === c.owner)?.name || '?')), S.chars.length > 1 && tabs,
       c.template && c.template.split('_').length - 1 === c.aspects.length && h('p.adlib', null, adlib(c.template, i => h('em', null, c.aspects[i].text))),
       h('div.asps', null, c.aspects.map(a => h('div.ar', null, h('span.x' + (a.cur < 1 ? '.spent' : ''), null, a.text), pips(a.cur, a.rating)))),
-      (own || c.notes) && notes, own && h('div.row', null, !S.me.gm && mine().length > 1 && speaker() !== c && h('button.btn.pri', { onclick: () => { S.speak = c.id; store.set('speak:' + S.code, c.id); S.fresh = new Set(); b.close(); draw(); } }, 'play as'), h('button.btn', { onclick: () => { edit = { name: c.name, aspects: c.aspects.map(a => ({ ...a })) }; re(); } }, 'edit'))];
+      (own || c.notes) && notes, own && h('div.row', null, !S.me.gm && mine().length > 1 && speaker() !== c && h('button.btn.pri', { onclick: () => { S.speak = c.id; store.set('speak:' + S.code, c.id); S.fresh = new Set(); b.close(); draw(); } }, 'play as'), S.chars.length < 2 && h('button.btn', { onclick: () => { b.close(); create(S.me.gm); } }, 'new character'), h('button.btn', { onclick: () => { edit = { name: c.name, aspects: c.aspects.map(a => ({ ...a })) }; re(); } }, 'edit'))];
   }, () => { if (S) S.sheetOpen = null; });
   S.sheetOpen = () => { if (!edit && document.activeElement?.tagName !== 'TEXTAREA') b.draw(); };
 }
@@ -458,7 +437,7 @@ function create(npc = false) {
     return [S.me.gm && toggle('npc, hidden from players', npc, () => { npc = !npc; re(); }), nm,
       T.length > 1 && h('div.list', null, T.map((x, i) => h('button' + (i === t ? '.on' : ''), { onclick: () => { t = i; rates = []; re(); } }, h('span', { style: 'font-family:var(--serif)' }, x.replaceAll('_', '…'))))),
       h('div.adlib', null, adlib(T[t], i => h('input', { value: words[i] || '', maxLength: 120, 'aria-label': `blank ${i + 1}`, autocapitalize: 'off', oninput: e => { words[i] = e.target.value; labels[i].textContent = e.target.value || '…'; } }))),
-      h('section', null, h('h3', null, `give each a rating, 1 to ${n}, using each once`), h('div.asps', null, Array.from({ length: n }, (_, i) => h('div.ar', null, labels[i] = h('span.x', null, words[i] || '…'), h('div.rate', null, Array.from({ length: n }, (_, r) => h('button', { 'aria-pressed': String(rates[i] === r + 1), onclick: () => { const o = rates.indexOf(r + 1); if (o >= 0) rates[o] = rates[i]; rates[i] = r + 1; re(); } }, r + 1))))))),
+      h('section', null, h('h3', null, 'how many dice?'), h('p.mut.sm', null, `1 to ${n}, using each once.`), h('div.asps', null, Array.from({ length: n }, (_, i) => h('div.ar', null, labels[i] = h('span.x', null, words[i] || '…'), h('div.rate', null, Array.from({ length: n }, (_, r) => h('button', { 'aria-pressed': String(rates[i] === r + 1), onclick: () => { const o = rates.indexOf(r + 1); if (o >= 0) rates[o] = rates[i]; rates[i] = r + 1; re(); } }, r + 1))))))),
       h('button.btn.pri.lg', { onclick: go(async () => {
         for (let i = 0; i < n; i++) if (!words[i]?.trim()) throw new Error('fill in every blank'); if (Array.from({ length: n }, (_, i) => rates[i]).some(r => !r)) throw new Error('rate every aspect');
         const id = await act('save_character', { p_id: null, p_name: name, p_npc: npc, p_template: T[t], p_aspects: words.slice(0, n).map((w, i) => ({ text: w, rating: rates[i] })), p_notes: '' });
@@ -466,7 +445,7 @@ function create(npc = false) {
   });
 }
 
-// ---------- menu, notifications, debug ----------
+// ---------- menu, notifications ----------
 const link = () => location.origin + location.pathname + '#' + S.code;
 const copy = async t => { try { await navigator.clipboard.writeText(t); toast('copied'); } catch { toast('couldn\'t copy'); } };
 const invite = () => phone && navigator.share ? navigator.share({ title: S.room.name, url: link() }).catch(() => {}) : copy(link());
@@ -483,35 +462,23 @@ async function pushOn() {
 function menu() {
   let on = store.get('push:' + S.code) === '1', rec = null; const can = 'PushManager' in window && 'Notification' in window;
   const m = box(S.room.name, ({ close, draw: re }) => [
-    h('section', null, h('button.btn.wide', { onclick: invite }, 'invite'), h('p.mut.sm', null, S.members.map(x => x.name + (x.gm ? ' (gm)' : '')).join(', '))),
+    h('section', null, h('h3', null, 'at the table'), h('p.mut', null, S.members.map(x => x.name + (x.gm ? ' (gm)' : '')).join(', ')), h('button.btn.pri.wide', { onclick: invite }, phone && navigator.share ? 'share invite link' : 'copy invite link')),
+    h('section', null, h('h3', null, 'sound'), toggle('dice and interface', store.get('sound') !== '0', () => { const v = store.get('sound') === '0'; store.set('sound', v ? null : '0'); Sound.setSound(v); if (v) { Sound.unlock(); setTimeout(() => Sound.play('turn'), 60); } re(); })),
     h('section', null, h('h3', null, 'notifications'),
       can ? [toggle('on this device', on, async () => { if (on) { const s = await sub(); if (s) await act('drop_push', { p_endpoint: s.endpoint }); store.set('push:' + S.code, null); on = false; } else { await pushOn(); on = true; } re(); }),
-        on && ['game', 'table'].map(k => toggle(k === 'game' ? 'in-game' : 'table talk', S.me.prefs[k], async () => { const p = { ...S.me.prefs, [k]: !S.me.prefs[k] }; await act('set_prefs', { p_game: p.game, p_table: p.table }); S.me.prefs = p; re(); S.sync(); }))]
+        on && ['game', 'table'].map(k => toggle(k === 'game' ? 'in-game' : 'table talk', S.me.prefs[k], async () => { const p = { ...S.me.prefs, [k]: !S.me.prefs[k] }; await act('set_prefs', { p_game: p.game, p_table: p.table }); S.me.prefs = p; re(); S.sync(); })),
+        on && h('div', null, h('button.btn', { onclick: go(async () => { const j = await (await fetch(`${API}/functions/v1/push`, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ token: S.token, test: true }) })).json(); if (!j.sent) throw new Error(j.error || 'it didn\'t go out. turn it off and on again'); toast('sent'); }) }, 'send a test'))]
         : h('p.mut.sm', null, ios && !standalone ? 'on iphone, first add this to your home screen from the share menu. the installed app starts signed out, so copy your recovery code below and paste it there.' : 'this browser can\'t do them.')),
     h('section', null, h('h3', null, 'another device'), rec ? [h('div.code', null, rec), h('div', null, h('button.btn', { onclick: () => copy(rec) }, 'copy'))] : [h('p.mut.sm', null, 'a code that signs you in as yourself elsewhere. keep it private. making a new one kills the old one.'), h('div', null, h('button.btn', { onclick: go(async () => { rec = await act('recovery_code'); re(); }) }, 'get recovery code'))]),
-    S.me.gm && h('div.row.wrap', null, h('button.btn', { onclick: () => { close(); roomBox(); } }, 'game settings')),
-    S.room.debug && h('div', null, h('button.btn', { onclick: () => { close(); debug(); } }, 'debug')),
-    h('button.btn.ghost', { onclick: () => { store.set('last', null); history.replaceState(null, '', location.pathname + location.search); route(); } }, 'leave, or open another game')]);
+    S.me.gm && h('button.btn.wide', { onclick: () => { close(); roomBox(); } }, 'game settings'),
+    h('button.btn.ghost', { onclick: () => { store.set('last', null); history.replaceState(null, '', location.pathname + location.search); route(); } }, 'all your games')]);
 }
 function roomBox() {
-  const n = h('input.in', { value: S.room.name, maxLength: 60 }), t = h('textarea.in', { value: S.room.templates.join('\n'), rows: 5 }), look = Look.clean(S.room.look), pick = lookPicker(look); let dbg = S.room.debug, kept = false;
-  box('game settings', ({ close, draw: re }) => [h('label.f', null, 'name', n), h('label.f', null, 'character templates, one per line. each _ becomes an aspect', t), pick, toggle('debug tools', dbg, () => { dbg = !dbg; re(); }),
-    h('button.btn.pri', { onclick: go(async () => { const T = t.value.split('\n').map(x => x.trim()).filter(Boolean); if (!T.length || T.some(x => { const k = x.split('_').length - 1; return k < 1 || k > 6; })) throw new Error('each template needs 1 to 6 blanks'); await act('update_room', { p_name: n.value, p_templates: T, p_debug: dbg, p_look: look }); kept = true; close(); S.sync(); }) }, 'save')], () => { if (!kept && S) Look.apply(S.room.look); });
+  const n = h('input.in', { value: S.room.name, maxLength: 60 }), t = h('textarea.in', { value: S.room.templates.join('\n'), rows: 5 }), look = Look.clean(S.room.look), pick = lookPicker(look); let kept = false;
+  box('game settings', ({ close }) => [h('label.f', null, 'name', n), h('label.f', null, 'character templates, one per line. each _ becomes an aspect', t), pick,
+    h('button.btn.pri', { onclick: go(async () => { const T = t.value.split('\n').map(x => x.trim()).filter(Boolean); if (!T.length || T.some(x => { const k = x.split('_').length - 1; return k < 1 || k > 6; })) throw new Error('each template needs 1 to 6 blanks'); await act('update_room', { p_name: n.value, p_templates: T, p_look: look }); kept = true; close(); S.sync(); }) }, 'save'),
+    h('section.danger', null, h('h3', null, 'delete this game'), h('p.mut.sm', null, 'removes every message, character and player, for everyone. there\'s no undo.'), h('div', null, twice('', 'delete game', async () => { const c = S.code; await act('delete_room'); kept = true; close(); games.put(c, null); store.set('t:' + c, null); store.set('last', null); history.replaceState(null, '', location.pathname + location.search); route(); toast('deleted'); })))], () => { if (!kept && S) Look.apply(S.room.look); });
 }
-function debug() {
-  const r = h('input.in', { value: S.rig, placeholder: 'e.g. 2 2 3 5', inputMode: 'numeric', oninput: () => S.rig = r.value, 'aria-label': 'rigged dice' });
-  box('debug', ({ close, draw: re }) => [
-    h('label.f', null, 'rig my rolls. fills the first dice, the rest stay random. empty means fair', r),
-    S.me.gm && h('div', null, h('button.btn', { onclick: go(async () => { close(); if (S.room.fight) { S.dbg = true; drawFight(); } else await testFight(); }) }, 'debug combat')),
-    h('section', null, h('h3', null, 'see it'), h('div.row.wrap', null,
-      h('button.btn', { onclick: () => { close(); throwDice($('#dice'), [{ rolls: Array.from({ length: 6 }, () => 1 + Math.random() * 6 | 0), seed: Math.random() * 1e5 | 0 }]); } }, 'throw dice'),
-      h('button.btn', { onclick: () => { close(); throwDice($('#dice'), [{ rolls: [2, 3, 4], seed: Math.random() * 1e5 | 0 }, { rolls: [1, 6, 6], seed: 1 }], { speed: .3 }); } }, 'slow motion'),
-      h('button.btn', { onclick: () => { close(); for (const k of ['game', 'table']) S.typing[k].set(S.me.id, Date.now()); drawTyping(); setTimeout(drawTyping, 4100); } }, 'fake typing'),
-      h('button.btn', { onclick: go(async () => { const j = await (await fetch(`${API}/functions/v1/push`, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ token: S.token, test: true }) })).json(); toast(j.sent ? 'sent' : j.error || 'turn notifications on first'); }) }, 'test notification'))),
-    h('section', null, h('h3', null, 'second player'), h('p.mut.sm', null, 'opens this room in a new tab as somebody else.'), h('div', null, h('button.btn', { onclick: () => window.open(`${location.pathname}?p=${(+slot || 1) + 1}#${S.code}`, '_blank') }, 'open test player'))),
-    S.me.gm && h('div', null, twice('', 'wipe all messages', async () => { await act('debug_wipe'); close(); S.sync(); }))]);
-}
-
 // ---------- boot ----------
 const vv = window.visualViewport; if (vv && ios) { const f = () => { document.documentElement.style.setProperty('--vh', vv.height + 'px'); scrollTo(0, 0); }; vv.addEventListener('resize', f); f(); }
 addEventListener('resize', () => S?.me && (drawTabs(), markRead()));
