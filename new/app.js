@@ -73,22 +73,22 @@ function gameRow([c, g]) {
 function home() {
   Look.apply({});
   const link = h('input.in', { placeholder: 'invite link or recovery code', autocomplete: 'off', autocapitalize: 'off', 'aria-label': 'room link or recovery code' });
-  const mineAll = () => Object.entries(games.all()).filter(([c]) => store.get('t:' + c)).sort((a, b) => !!b[1].wait - !!a[1].wait || b[1].at - a[1].at), list = mineAll(), rows = h('div.games', null, list.map(gameRow)), cls = h('section.shelf');
+  const mineAll = () => Object.entries(games.all()).filter(([c]) => store.get('t:' + c)).sort((a, b) => !!b[1].wait - !!a[1].wait || b[1].at - a[1].at), list = mineAll(), rows = h('div.games', null, list.map(gameRow));
   app.replaceChildren(h('main.door.home', null, h('div', null,
     h('h1', null, '1d1'),
     list.length > 0 && h('section', null, h('h2', null, 'your games'), rows),
     h('button.btn.pri.lg', { onclick: newGame }, 'new game'),
-    h('form.join', { onsubmit: go(async e => { const v = link.value.trim().split('#').pop().toLowerCase(); if (!v) return; if (v.includes('-')) enter(await rpc('restore', { p_code: v })); else location.hash = v; }) }, link, h('button.btn.lg', { type: 'submit' }, 'join')), list.length > 0 && cls)));
+    h('form.join', { onsubmit: go(async e => { const v = link.value.trim().split('#').pop().toLowerCase(); if (!v) return; if (v.includes('-')) enter(await rpc('restore', { p_code: v })); else location.hash = v; }) }, link, h('button.btn.lg', { type: 'submit' }, 'join')), list.length > 0 && h('button.quiet.sm', { onclick: () => { const c = mineAll()[0]?.[0]; if (c) shelf(store.get('t:' + c)); } }, 'classes'))));
   const look = async () => { if (S || !rows.isConnected || document.visibilityState !== 'visible') return; try { await glance(); } catch { return; } if (rows.isConnected) { const l = mineAll(); if (!l.length) return home(); rows.replaceChildren(...l.map(gameRow)); } };
-  if (list.length) { look().then(() => { const c = mineAll()[0]?.[0]; if (c && cls.isConnected) shelf(cls, store.get('t:' + c)); }); clearInterval(home.t); home.t = setInterval(look, 30000); home.look = look; }
+  if (list.length) { look(); clearInterval(home.t); home.t = setInterval(look, 30000); home.look = look; }
   if (!greeted && !calm.matches) { greeted = true; setTimeout(() => !S && throwDice($('#dice'), [{ rolls: [1], seed: Math.random() * 1e6 | 0 }], { plain: true }), 250); }
 }
-// the classes on the front page, for everyone
-function shelf(el, token) {
+// the shared classes, opened from the front page by anyone
+function shelf(token) {
   let all = null, q = ''; const out = h('div.classes'), find = h('input.in', { type: 'search', placeholder: 'search classes', 'aria-label': 'search classes', autocapitalize: 'off', oninput: () => { q = find.value; list(); } });
-  const list = () => { find.hidden = all.length < 7; const L = C.search(all, q); out.replaceChildren(...L.map(c => h('button', { onclick: () => classEdit(c, '', token, load) }, h('b', null, c.name), h('p', null, sentence(c.body)))), !L.length ? h('p.mut', null, q ? 'nothing like that yet.' : 'none yet. a class is a sentence with blanks that players fill in.') : ''); };
-  const load = async () => { try { all = await rpc('class_library', { p_token: token }); } catch { return; } if (!el.isConnected) return; if (!el.firstChild) el.append(h('h2', null, 'classes'), h('p.mut.sm', null, 'shared by every game.'), find, out, h('button.btn.lg', { onclick: () => classEdit(null, q, token, load) }, 'new class')); list(); };
-  load();
+  const list = () => { if (!all) { find.hidden = true; out.replaceChildren(h('p.mut', null, 'looking')); return; } find.hidden = all.length < 7; const L = C.search(all, q); out.replaceChildren(...L.map(c => h('button', { onclick: () => classEdit(c, '', token, load) }, h('b', null, c.name), h('p', null, sentence(c.body)))), !L.length ? h('p.mut', null, q ? 'nothing like that yet.' : 'none yet. a class is a sentence with blanks that players fill in.') : ''); };
+  const load = async () => { try { all = await rpc('class_library', { p_token: token }); } catch (e) { toast(e.message); all = all || []; } list(); };
+  list(); box('classes', () => [h('p.mut', null, 'shared by every game.'), find, out, h('button.btn.lg', { onclick: () => classEdit(null, q, token, load) }, 'new class')]); load();
 }
 function newGame() {
   const look = { ...Look.DEFAULT }, room = h('input.in', { placeholder: 'name of the game', maxLength: 60, autocomplete: 'off', 'aria-label': 'name of the game', oninput: () => title.textContent = room.value || 'the first scene' }), name = h('input.in', { placeholder: 'your name', maxLength: 30, autocomplete: 'off', required: true, 'aria-label': 'your name' });
