@@ -32,6 +32,7 @@ function text(m: any) {
     const verdict = d.success === true ? ", success" : d.success === false ? ", failure" : "";
     return `${m.speaker} rolled ${d.aspect ?? d.rolls.length + "d6"}: ${d.evens} even${d.evens === 1 ? "" : "s"}${verdict}`;
   }
+  if (m.kind === "end") return `adventure ${d.n} is over`;
   if (m.kind === "scene") return `scene: ${m.body}`;
   if (m.kind === "narrate") return m.body;
   if (m.kind === "attack") return `${m.speaker} goes for ${d.target}: ${m.body}`;
@@ -52,10 +53,11 @@ Deno.serve(async (req) => {
     if (!job) return out({ sent: 0 });
     webpush.setVapidDetails("https://shorobor-field.github.io", k.publicKey, k.privateKey);
     const payload = (up: boolean) => JSON.stringify({
-      title: job.test ? job.room : up ? `${job.room} · your move` : `${job.room} · ${job.msg.channel === "game" ? "in-game" : "table talk"}`,
+      title: job.test ? job.room : up ? job.msg.kind === "end" ? `${job.room} · roll to grow` : `${job.room} · your move` : `${job.room} · ${job.msg.channel === "game" ? "in-game" : "table talk"}`,
       body: job.test ? "notifications work" : text(job.msg).slice(0, 180),
       code: job.code,
       channel: job.test ? "game" : job.msg.channel,
+      up,
     });
     const gone: string[] = [];
     let sent = 0;

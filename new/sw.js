@@ -2,6 +2,7 @@ self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data.json(); } catch {}
+  if (d.up) try { self.navigator.setAppBadge?.().catch(() => {}); } catch {}
   e.waitUntil(self.registration.showNotification(d.title || '1d1', { body: d.body || '', icon: 'icon-192.png', tag: d.code + ':' + d.channel, renotify: true, data: d }));
 });
 self.addEventListener('notificationclick', e => {

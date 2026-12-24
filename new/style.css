@@ -29,25 +29,25 @@ label.f{display:grid;gap:8px;font-weight:600}label.f .in{font-weight:400}
 .door h1{font-size:calc(46px*var(--ts));overflow-wrap:anywhere}.home h1{font-size:calc(clamp(110px,34vw,150px)*var(--ts));line-height:.9;margin:0 0 12px -.05em}
 .door h2{font-size:calc(22px*var(--ts))}.door form{display:grid;gap:12px}.door hr{border:0;border-top:1px solid var(--line)}
 .door form.join{grid-template-columns:1fr auto}.join .in{height:50px;border-radius:12px}
-.home section{display:grid;gap:6px}.home h2{font:600 15px/1.4 var(--sans);letter-spacing:0}
+.home section{display:grid;gap:6px}.home .shelf{gap:14px;margin-top:12px}.home .shelf .sm{margin-top:-12px}.games span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.games button{min-width:0}.home h2{font:600 15px/1.4 var(--sans);letter-spacing:0}
 .games{display:grid}.games button{display:grid;padding:13px 0;border-bottom:1px solid var(--line)}.games b{font-size:19px;line-height:1.3;overflow-wrap:anywhere}.games span{font-size:13.5px;color:var(--mut)}.games button:hover b{color:var(--accent)}
 /* room */
 .room{height:100%;display:flex;flex-direction:column}
 .top{display:flex;align-items:center;gap:2px;padding:calc(10px + env(safe-area-inset-top)) 10px 10px 20px}
-.top .t{flex:1;min-width:0}.top b{display:block;font-size:17px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top .t span{display:block;font-size:13.5px;line-height:1.35;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top .t{flex:1;min-width:0;border-radius:8px}.top b{display:block;font-size:17px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top .t span{display:block;font-size:13.5px;line-height:1.35;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ic{width:44px;height:44px;flex:none;display:grid;place-items:center;border-radius:10px;color:var(--mut)}.ic:hover{color:var(--fg);background:var(--line)}
 .ic svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .tabs{display:flex;padding:0 20px;gap:22px;border-bottom:1px solid var(--line)}
 .tabs button{height:44px;font-size:15px;font-weight:500;color:var(--mut);position:relative}.tabs button[aria-selected=true]{color:var(--fg);font-weight:600}
 .tabs button[aria-selected=true]::after{content:"";position:absolute;inset:auto 0 -1px;height:2px;background:var(--fg);border-radius:2px}
 .dot{display:inline-block;width:8px;height:8px;border-radius:9px;background:var(--accent);margin-left:7px;vertical-align:1px}
-.panes{flex:1;min-height:0;display:flex}.pane{flex:1;min-width:0;display:none;flex-direction:column}.pane.cur{display:flex}.phead{display:none}
+.panes{flex:1;min-height:0;display:flex;overflow:auto hidden;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;scrollbar-width:none}.panes::-webkit-scrollbar{display:none}.pane{flex:0 0 100%;min-width:0;display:flex;flex-direction:column;scroll-snap-align:start;scroll-snap-stop:always}.phead{display:none}
 .log{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:30px 20px 30px;--fade:linear-gradient(transparent,#000 30px,#000 calc(100% - 30px),transparent);-webkit-mask-image:var(--fade);mask-image:var(--fade);scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
 .log>div{max-width:620px;margin:0 auto;display:flex;flex-direction:column;min-height:100%;justify-content:flex-end}
 /* what gets said */
 .m{position:relative;padding:1px 0;overflow-wrap:anywhere;white-space:pre-wrap;border-radius:8px}
-.m.first{margin-top:16px}.m .who{display:block;font:600 14px/1.6 var(--sans)}.m small{color:var(--dim);font:400 12.5px var(--sans);margin-left:7px}
-.pane.game .m{font:400 calc(17.5px*var(--fs))/1.62 var(--serif)}.pane.game .m.first{margin-top:22px}.pane.game .m .who{font-size:15px}
+.m.first{margin-top:16px}.m .who{font:600 14px/1.6 var(--sans)}.m small{color:var(--dim);font:400 12.5px var(--sans);margin-left:7px}
+.pane.game .m{font:400 calc(17.5px*var(--fs))/1.62 var(--serif)}.pane.game .m.first{margin-top:22px}.pane.game .m .who{font-size:15px}.tap{cursor:pointer;border-radius:4px}@media(hover:hover){.tap:hover{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}}
 .m.do{margin-top:18px}.pane.game .m.do .who{display:inline;font:600 1em/1 var(--serif)}
 .m.narrate{margin-top:22px}.m.say .b{color:color-mix(in srgb,var(--fg) 86%,transparent)}
 .m.narrate+.narrate{margin-top:10px}
@@ -56,7 +56,7 @@ label.f{display:grid;gap:8px;font-weight:600}label.f .in{font-weight:400}
 .day{font-size:13px;color:var(--mut);margin:26px 0 2px}
 .pane .m.sys{font:400 14px/1.6 var(--sans);color:var(--mut);margin-top:14px}
 /* whispers are just quieter */
-.pane .m.wh .b{font-size:13.5px;font-style:italic;color:var(--mut)}.m.wh .who small{font-style:italic}.hush .box textarea{font-style:italic;color:var(--mut)}
+.pane .m.wh .b{font-size:13.5px;font-style:italic;color:var(--mut)}.m.wh .said small{font-style:italic}.hush .box textarea{font-style:italic;color:var(--mut)}
 .used{font:400 13.5px/1.5 var(--sans);color:var(--mut);display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:2px}
 .new{animation:in .35s ease-out}@keyframes in{from{opacity:0;transform:translateY(6px)}}
 .m.mine{z-index:0}.m.mine::before{content:"";position:absolute;inset:-5px -12px;border-radius:10px;background:var(--line);opacity:0;z-index:-1;transition:opacity .1s;pointer-events:none}
@@ -66,7 +66,7 @@ label.f{display:grid;gap:8px;font-weight:600}label.f .in{font-weight:400}
 .m.mine:hover>.mm,.mm:focus-visible{opacity:1}
 @media(hover:none){.mm{display:none}.m.mine:not(.held)::before{opacity:0}.m.mine>time{visibility:visible!important}.m.mine{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}}
 /* speech is set like dialogue: who, then the line itself in quotes */
-.pane.game .m.say .b{display:block;color:var(--fg)}.pane.game .m.say .who small{font-size:14px;margin-left:6px;color:var(--mut)}.pane.game .m.say:not(.first){margin-top:4px}
+.pane.game .m.say .b{display:block;color:var(--fg)}.pane.game .m.say .said small{font-size:14px;margin-left:6px;color:var(--mut)}.pane.game .m.say:not(.first){margin-top:4px}
 .try{font-size:17px;font-weight:600;line-height:1.35;margin-bottom:-4px}
 /* once the moment has passed, results read as one quiet line. tap to open them again */
 .line{display:block;width:100%;font:400 14px/1.55 var(--sans);color:var(--mut);white-space:normal}.line:hover{color:var(--fg)}.m.do .line{margin-top:3px}
@@ -91,6 +91,16 @@ label.f{display:grid;gap:8px;font-weight:600}label.f .in{font-weight:400}
 .dots{display:inline-flex;gap:4px}.dots i{width:5px;height:5px;border-radius:9px;background:currentColor;animation:hop 1.2s infinite ease-in-out}.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
 @keyframes hop{0%,60%,100%{transform:none;opacity:.45}30%{transform:translateY(-4px);opacity:1}}
 .menu{position:fixed;z-index:15;display:flex;gap:2px;padding:5px;background:var(--pop);border:1px solid var(--line2);border-radius:13px;box-shadow:var(--lift);animation:in .12s ease-out}.menu button{min-height:42px;padding:0 15px;border-radius:9px;font-weight:500}.menu button:hover{background:var(--line)}.menu .badt{color:var(--bad)}
+/* where you stopped reading: a line, no height of its own, so nothing moves when it goes */
+.newline{height:0;position:relative}.newline::after{content:"";position:absolute;inset:7px 0 auto;height:1px;background:var(--accent);transition:opacity 1.6s}.newline.off::after{opacity:0}.newline+.scene{border-color:transparent!important}.newline+.sys{margin-top:16px}
+.jumps{height:0;position:relative;z-index:2}.jump{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);height:38px;padding:0 10px 0 15px;border-radius:11px;background:var(--pop);border:1px solid var(--line2);box-shadow:var(--lift);font-size:14px;font-weight:600;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}.jump:hover{border-color:var(--mut)}
+.jump svg,.fold svg,.top .t svg,.tick svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}.top .t svg{vertical-align:-3px;margin-left:2px}
+/* on its way, or stuck */
+.pend>*:not(.retry){opacity:.5}.pend{animation:none}.retry{display:flex;gap:16px;font:500 14px/1.4 var(--sans);color:var(--bad)}.retry button{min-height:38px}
+/* adventures */
+.fold{display:flex;align-items:center;gap:10px;min-height:52px;border-bottom:1px solid var(--line);color:var(--mut);font-size:14px;width:100%}.fold b{color:var(--fg);font-size:16px}.fold>span:nth-child(2){flex:1}.fold:hover b{color:var(--accent)}.fold[aria-expanded=true] svg{transform:rotate(180deg)}.early{align-self:center}
+.pane.game .m.end{font:400 15px/1.5 var(--sans);margin:72px 0 20px;padding-top:28px;border-top:1px solid var(--line2);display:grid;gap:22px;white-space:normal;border-radius:0}.fin{font:var(--tw) calc(clamp(38px,10vw,58px)*var(--ts))/1.08 var(--title);letter-spacing:var(--tl);text-wrap:balance}.fin+p{margin-top:-12px}.fold+.m.end{margin-top:28px;border:0;padding-top:0}
+.growth{display:grid;gap:26px}.growth section>b{font-size:17px}.growth .ar .btn{padding:0 14px;gap:10px}.growth .dice{margin-top:7px;gap:5px}.growth .d{width:26px;height:26px;padding:4px;border-radius:5px}.growth .d i{width:4px;height:4px}.growth .ar>.mut,.growth .ar>.good{font-size:15px;flex:none}.growth section>.ar:last-child{border:0}.growth .x{flex:1;min-width:0}
 /* composer */
 .comp{padding:0 12px max(12px,calc(env(safe-area-inset-bottom) - 12px))}.kb .comp{padding-bottom:8px}
 .box{max-width:644px;margin:0 auto;border:1px solid var(--line2);border-radius:18px;background:var(--card);box-shadow:var(--lift);transition:box-shadow .15s,border-color .15s}
@@ -135,6 +145,10 @@ dialog::backdrop{background:#000a;backdrop-filter:blur(3px)}dialog[open]{animati
 .aspect{font-style:italic;color:var(--fg);font-weight:500}
 .classes{display:grid;gap:10px}.classes button:not(.btn){display:grid;gap:4px;width:100%;padding:15px 16px;border:1px solid var(--line2);border-radius:14px;background:color-mix(in srgb,var(--fg) 3%,transparent)}.classes button:not(.btn):hover{border-color:var(--mut)}
 .classes b{font-size:18px;line-height:1.3}.classes p{color:var(--mut);line-height:1.5}.classes em{font-style:normal;color:var(--fg)}.pickc{display:grid;gap:4px}.pickc .btn{justify-self:end}.pickc.have{padding:12px 16px;opacity:.6}
+.tick{display:flex;align-items:flex-start;gap:4px;border-bottom:1px solid var(--line);padding:4px 0}.classes .tick button:first-child{display:flex;flex:1;min-width:0;gap:14px;border:0;background:none;padding:10px 0;border-radius:0}.tick button>div{min-width:0}.classes .tick .chip{display:inline-flex;width:auto;border:0;background:none;padding:0 10px;margin-top:4px}.classes .tick .chip:hover{background:var(--line)}
+.tick i{width:24px;height:24px;border-radius:7px;border:1.5px solid var(--dim);display:grid;place-items:center;flex:none;color:transparent}.tick.on i{background:var(--accent);border-color:var(--accent);color:var(--on)}.tick i span{display:grid}
+.quiet{justify-self:start;color:var(--mut);min-height:38px;text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line2)}.quiet:hover{color:var(--fg)}
+.press{position:relative;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}.press::before{content:"";position:absolute;inset:0;background:var(--bad);transform:scaleX(0);transform-origin:left;transition:transform .25s}.press.on::before{transform:none;transition:transform 2s linear}.press span{position:relative}
 .back{justify-self:start;color:var(--mut);font-weight:500;margin-top:-14px;text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line2)}.back:hover{color:var(--fg)}
 .marks{display:flex;flex-wrap:wrap;gap:6px 0;font-size:18px;line-height:1.3}.w{padding:7px 5px;border-radius:0;min-height:38px;display:inline-flex;align-items:center;color:var(--mut)}button.w{border-radius:7px}button.w:hover{color:var(--fg);background:var(--line)}
 .w.own{background:color-mix(in srgb,var(--accent) 24%,transparent);color:var(--fg);border-radius:0;height:auto;width:auto;border:0;font-size:inherit}.w.a{border-radius:8px 0 0 8px;margin-left:3px;padding-left:10px}.w.z{border-radius:0 8px 8px 0;margin-right:3px;padding-right:10px}.w.a.z{border-radius:8px}.hole{font-weight:700}
@@ -150,9 +164,10 @@ dialog::backdrop{background:#000a;backdrop-filter:blur(3px)}dialog[open]{animati
 #stage{display:block;border:0;margin:0;padding:0;background:none;max-width:none;max-height:none;position:fixed;inset:0;width:100%;height:100%;overflow:hidden;color:inherit;pointer-events:none;opacity:0;transition:opacity .5s;z-index:5}#stage.on{opacity:1;transition:opacity .15s}
 #stage.dim{background:color-mix(in srgb,var(--bg) 84%,transparent)}#dice{position:absolute;inset:0;width:100%;height:100%}#dice:not(#stage>*){opacity:0;pointer-events:none}
 .tally{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:baseline;gap:9px;white-space:nowrap;opacity:0}.tally.on{opacity:1}.tally b{font:var(--tw) calc(44px*var(--ts))/1 var(--title);font-variant-numeric:tabular-nums}.tally span{font-size:16px;font-weight:600}
+.update{position:fixed;inset:0 0 auto;padding:calc(env(safe-area-inset-top) + 2px) 16px 2px;min-height:calc(44px + env(safe-area-inset-top));background:var(--fg);color:var(--bg);font-size:14.5px;font-weight:600;text-align:center;z-index:12}.upd #app{padding-top:calc(44px + env(safe-area-inset-top))}.upd .top{padding-top:10px}
 #toast{position:fixed;left:50%;top:calc(16px + env(safe-area-inset-top));transform:translate(-50%,-90px);background:var(--fg);color:var(--bg);font-size:14.5px;font-weight:600;padding:11px 16px;border-radius:12px;box-shadow:var(--lift);transition:transform .25s;z-index:20;max-width:90vw}#toast.on{transform:translate(-50%,0)}
 @media(min-width:900px){
-.tabs{display:none}.pane{display:flex}.pane.table{flex:0 0 min(36%,430px);border-left:1px solid var(--line);background:color-mix(in srgb,var(--card) 70%,transparent)}
+.tabs{display:none}.panes{overflow:hidden;scroll-snap-type:none}.pane{flex:1}.pane.table{flex:0 0 min(36%,430px);border-left:1px solid var(--line);background:color-mix(in srgb,var(--card) 70%,transparent)}
 .phead{display:block;padding:16px 20px 0;font-size:15px;font-weight:600}.pane.game .phead{display:none}
 .top{padding:10px 14px 10px 24px;border-bottom:1px solid var(--line)}.top b{font-size:18px}
 dialog{width:490px;margin:auto;border-radius:22px;border-width:1px}.dl{padding:28px}.who-row{margin:-8px -28px;padding:2px 28px}

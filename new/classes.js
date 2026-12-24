@@ -29,3 +29,5 @@ export function toggle(ws, spans, i) {
 }
 export const build = (ws, spans) => ws.map((w, i) => { const s = spans.find(([a, b]) => i >= a && i <= b); if (!s) return w; let end = ''; if (i === s[1]) { const m = w.match(/^(.*?)([,.;:!?]*)$/); w = m[1]; end = ']' + m[2]; } return (i === s[0] ? '[' : '') + w + end; }).join(' ');
 export function open(body) { const ws = [], spans = []; for (const w of body.split(/\s+/).filter(Boolean)) { if (w.includes('[')) spans.push([ws.length, ws.length]); if (w.includes(']')) spans[spans.length - 1][1] = ws.length; ws.push(w.replace(/[[\]]/g, '')); } return { ws, spans }; }
+
+export const search = (all, q) => { const t = q.trim().toLowerCase(); return t ? all.filter(c => `${c.name} ${c.body.replace(/[[\]]/g, '')} ${c.examples.join(' ')}`.toLowerCase().includes(t)) : all; };
