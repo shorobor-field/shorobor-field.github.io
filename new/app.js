@@ -257,7 +257,7 @@ const growable = m => m.data.chars.some(u => { const c = S.chars.find(c => c.id 
 const grown = (m, c, a) => [...S.msgs.values()].find(x => x.kind === 'grow' && x.data.end === m.id && x.data.char === c && x.data.aid === a);
 function endCard(m, isNew) {
   const d = m.data, last = ends().at(-1)?.id === m.id, facts = [d.scenes && plural(d.scenes, 'scene'), d.rolls && plural(d.rolls, 'roll'), d.fights && plural(d.fights, 'fight')].filter(Boolean).join(', ');
-  return h('div.m.end' + isNew, { 'data-id': m.id }, h('div.fin', null, `adventure ${d.n} ends`), h('p.mut', null, [span(m), facts, d.out.length && `${d.out.join(' and ')} went down`].filter(Boolean).join('. ') + '.'),
+  return h('div.m.end' + isNew, { 'data-id': m.id }, h('div.fin', null, `adventure ${d.n} ends`), h('p.mut', null, [span(m), facts].filter(Boolean).join('. ') + '.'),
     d.chars.length > 0 && h('div.growth', null, last && h('p.mut.sm', null, 'roll what you used. if every die is even, it grows by one.'), d.chars.map(u => {
       const c = S.chars.find(x => x.id === u.char), me = c?.owner === S.me.id;
       return h('section', null, h('b', { style: `color:${hue(u.name)}` }, u.name), u.aspects.map(a => {
