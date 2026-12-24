@@ -42,7 +42,7 @@ label.f{display:grid;gap:8px;font-weight:600}label.f .in{font-weight:400}
 .tabs button[aria-selected=true]::after{content:"";position:absolute;inset:auto 0 -1px;height:2px;background:var(--fg);border-radius:2px}
 .dot{display:inline-block;width:8px;height:8px;border-radius:9px;background:var(--accent);margin-left:7px;vertical-align:1px}
 .panes{flex:1;min-height:0;display:flex}.pane{flex:1;min-width:0;display:none;flex-direction:column}.pane.cur{display:flex}.phead{display:none}
-.log{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:12px 20px 4px;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.log{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:30px 20px 30px;--fade:linear-gradient(transparent,#000 30px,#000 calc(100% - 30px),transparent);-webkit-mask-image:var(--fade);mask-image:var(--fade);scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
 .log>div{max-width:620px;margin:0 auto;display:flex;flex-direction:column;min-height:100%;justify-content:flex-end}
 /* what gets said */
 .m{position:relative;padding:1px 0;overflow-wrap:anywhere;white-space:pre-wrap;border-radius:8px}
@@ -82,12 +82,12 @@ label.f{display:grid;gap:8px;font-weight:600}label.f .in{font-weight:400}
 .d i{width:5px;height:5px;border-radius:9px;place-self:center}.d i.o{background:currentColor}.d.e{color:#17150f;background:#ebe5d8;box-shadow:none}
 .vs{display:grid;grid-template-columns:1fr 1fr;gap:18px}.vs>div{display:grid;justify-items:start;align-content:start;min-width:0}.vs>div+div{border-left:1px solid var(--line);padding-left:18px}
 .vs b{font-size:15px;overflow-wrap:anywhere}.vs .asp{font-size:13.5px;line-height:1.35;overflow-wrap:anywhere}.vs strong{font-size:calc(64px*var(--ts));line-height:1;height:78px;margin-top:4px;display:flex;align-items:center}.vs .n{font-size:13.5px;color:var(--mut);margin-bottom:10px}.vs .d{width:26px;height:26px;padding:4px;border-radius:5px}.vs .d i{width:4px;height:4px}.vs .dice{gap:5px}
-.vs .lost strong{color:var(--dim)}.end{font-size:16.5px;font-weight:600;line-height:1.45;border-top:1px solid var(--line);padding-top:14px}
+.vs .lost strong{color:var(--dim)}.card .end{font-size:16.5px;font-weight:600;line-height:1.45;border-top:1px solid var(--line);padding-top:14px}
 .bloom{animation:in .35s ease-out,bloom 2s ease-out}@keyframes bloom{25%{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,var(--card))}}
 .blot{animation:in .35s ease-out,blot 2s ease-out}@keyframes blot{25%{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,var(--card))}}
 .ask{display:grid;gap:8px}
 .empty{margin:auto;text-align:center;color:var(--mut);max-width:300px;display:grid;gap:16px;justify-items:center;font-size:16px}
-.typing{min-height:38px;display:flex;align-items:center;gap:9px;font-size:13.5px;color:var(--mut);max-width:660px;width:100%;margin:0 auto;padding:4px 20px 12px;white-space:nowrap;overflow:hidden}
+.typing{position:relative;margin-top:-14px!important;min-height:34px;display:flex;align-items:center;gap:9px;font-size:13.5px;color:var(--mut);max-width:660px;width:100%;margin:0 auto;padding:2px 20px 10px;white-space:nowrap;overflow:hidden}
 .dots{display:inline-flex;gap:4px}.dots i{width:5px;height:5px;border-radius:9px;background:currentColor;animation:hop 1.2s infinite ease-in-out}.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
 @keyframes hop{0%,60%,100%{transform:none;opacity:.45}30%{transform:translateY(-4px);opacity:1}}
 .menu{position:fixed;z-index:15;display:flex;gap:2px;padding:5px;background:var(--pop);border:1px solid var(--line2);border-radius:13px;box-shadow:var(--lift);animation:in .12s ease-out}.menu button{min-height:42px;padding:0 15px;border-radius:9px;font-weight:500}.menu button:hover{background:var(--line)}.menu .badt{color:var(--bad)}
